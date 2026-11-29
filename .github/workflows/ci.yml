@@ -45,15 +45,24 @@ jobs:
           git config --global user.email "ci@invalid"
       - name: Audit tracked files
         run: python scripts/audit_public.py
-      - name: Configure
-        shell: bash
+      - name: Configure, build and gate (Linux)
+        if: runner.os == 'Linux'
         run: |
-          if [ "$RUNNER_OS" = Windows ]; then extra="-DCMAKE_CXX_COMPILER=clang++"; fi
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release $extra
-      - name: Build
-        run: cmake --build build --parallel
-      - name: Full gate
-        run: python scripts/check.py --build build --python-timeout 7200
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --parallel
+          python scripts/check.py --build build --python-timeout 7200
+      # The runner's standalone LLVM predates what its MSVC STL requires, so
+      # Windows uses MSVC itself. Consumer builds inside the gate need the same
+      # developer environment, so all three run in one shell.
+      - name: Configure, build and gate (Windows, MSVC)
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: |
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath`) do set VSROOT=%%i
+          call "%VSROOT%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=cl || exit /b 1
+          cmake --build build --parallel || exit /b 1
+          python scripts\check.py --build build --python-timeout 7200 || exit /b 1
       - name: Toolkit doctor
         run: python -m pcerecomp doctor
 
