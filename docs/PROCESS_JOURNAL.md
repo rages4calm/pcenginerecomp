@@ -1,8 +1,9 @@
 # Process journal
 
-Toolkit launches of host processes (currently every session started through
-`pcerecomp.host_session.owned_session`, including `qualify-route`) append to a
-machine-local journal: a `start` line when a host starts, and an `exit` line
+Every host process the toolkit launches goes through
+`pcerecomp.host_session.owned_process`: `qualify-route` and other
+`owned_session` users, checkpoint-continuation probes, loader sweeps and replay
+discovery. Each appends to a machine-local journal: a `start` line when a host starts, and an `exit` line
 with its exit code and who ended it when its owner sees it stop.
 
 ```sh
