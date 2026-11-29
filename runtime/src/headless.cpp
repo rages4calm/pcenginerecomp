@@ -580,10 +580,10 @@ int main(int argc, char** argv) {
             throw pce::Fault("--dev-branches requires on or off");
         const bool branches_enabled=dev_branches&&std::string(dev_branches)=="on";
         if(branches_enabled && (!dev_port||!dev_start_paused||std::string(dev_start_paused)!="on"||
-           !checkpoint_directory||output_mode!="continuous"||input_path||audio_path||bram_out_path||
+           !checkpoint_directory||output_mode!="continuous"||audio_path||bram_out_path||
            bus_trace_path||code_capture_path||disc_origin_enabled||title_adapter_enabled||checkpoint_inspect||
            checkpoint_report||checkpoint_bram_export))
-            throw pce::Fault("branch evaluation requires paused continuous checkpoint TCP and excludes scripts, adapters, observers and output exports");
+            throw pce::Fault("branch evaluation requires paused continuous checkpoint TCP and excludes adapters, observers and output exports");
 #ifdef PCE_DESKTOP
         if(branches_enabled)throw pce::Fault("branch evaluation is headless-only");
 #endif
@@ -593,7 +593,6 @@ int main(int argc, char** argv) {
 #ifndef PCE_RECORDER_PROFILE_MODULE_V1
         if(legacy_recorder)throw pce::Fault("PCEHawk recorder profile requires a regenerated recorder-capable native module");
 #endif
-        if(legacy_recorder&&branches_enabled)throw pce::Fault("recorder profile cannot be combined with branch evaluation");
         if(reference_enabled && (!dev_port || !dev_start_paused || std::string(dev_start_paused)!="on" || output_mode!="continuous" || bram_out_path))
             throw pce::Fault("--dev-reference on requires continuous paused TCP startup and excludes BRAM export");
         if(checkpoint_directory || checkpoint_context || checkpoint_load || checkpoint_continuation || checkpoint_continuation_sha || checkpoint_inspect) {
@@ -1354,6 +1353,14 @@ int main(int argc, char** argv) {
             verify_checkpoint_inputs();const auto found=branch_pool.cores.find(handle);
             if(found==branch_pool.cores.end())throw pce::Fault("unknown or expired branch handle");
             const auto request=pce::decode_branch_request(payload);
+            // Candidates run on CORE clones decoded with this bus's configuration,
+            // so a recorder-profile session branches under the same profile. Its
+            // standard-P1 / unplugged-P2..P5 input rule applies to every run.
+            if(legacy_recorder)for(const auto& candidate:request.candidates)for(const auto& run:candidate.runs) {
+                if(run.buttons[0]>255)throw pce::Fault("PCEHawk recorder branches require standard P1 inputs");
+                for(unsigned slot=1;slot<5;++slot)if(run.buttons[slot])
+                    throw pce::Fault("PCEHawk recorder branches require unplugged P2 through P5");
+            }
             if(request.policy==pce::ExecutionPolicy::interpreter_only&&!reference_enabled)
                 throw pce::Fault("interpreted branches require --dev-reference on");
             if(request.policy==pce::ExecutionPolicy::hybrid&&tier!="hybrid")
