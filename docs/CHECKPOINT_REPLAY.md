@@ -79,7 +79,9 @@ Save that seed from a launch with the reference capability enabled. Every
 replay host starts with `reference_enabled=True` (so `--reference` can switch
 tiers), and a checkpoint's identity includes that capability; a seed saved
 without it is refused at load with `checkpoint binary/module/source/media/profile
-identity mismatch` in the case's `stderr.log`. Run this from the SDK checkout:
+identity mismatch`. A failed case's receipt reason, also printed as `failure`
+by the CLI, ends with the host's own last stderr line, because the controller
+alone only sees the closed socket. Run this from the SDK checkout:
 
 ```python
 from pathlib import Path
