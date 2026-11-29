@@ -25,6 +25,8 @@ std::uint8_t Bus::read_block(Cpu& cpu,std::uint16_t address) {
         return value;
     }
     if((pa>>13)==255 && kind[255]==BankKind::io && offset>=0x800 && offset<0x1800) {
+        if(recorder_profile==RecorderProfile::pcehawk_2_3_1)
+            throw Fault("PCEHawk recorder subset does not support block reads from PSG/timer/input/IRQ ports");
         sync(cpu); // Block reads do not poll PSG/timer/input/IRQ registers.
         if(auto* observer=disc_origin(*this,cpu))observer->read(pa,0,std::nullopt);
         observe_bus_access(*this,cpu,BusTraceDirection::read,BusTraceSpace::mapped,address,pa,0);
@@ -34,7 +36,8 @@ std::uint8_t Bus::read_block(Cpu& cpu,std::uint16_t address) {
         detail::BusTraceFetch suppress_nested(*this,cpu);
         return read(cpu,address);
     }();
-    if((pa>>13)==255 && kind[255]==BankKind::io && offset<0x400 && vdc.enabled)
+    if((pa>>13)==255 && kind[255]==BankKind::io && offset<0x400 && vdc.enabled &&
+       recorder_profile!=RecorderProfile::pcehawk_2_3_1)
         clock_cpu(cpu,1); // Ordinary access already charged one; blocks charge two.
     observe_bus_access(*this,cpu,BusTraceDirection::read,BusTraceSpace::mapped,address,pa,value);
     return value;
@@ -78,22 +81,34 @@ unsigned Bus::write_vdc(Cpu& cpu,unsigned port,std::uint8_t value) {
 }
 void Bus::write_block(Cpu& cpu,std::uint16_t address,std::uint8_t value) {
     const auto pa=physical(cpu,address);
+    if(recorder_profile==RecorderProfile::pcehawk_2_3_1 && (pa>>13)==255 &&
+       kind[255]==BankKind::io && (pa&0x1C03)==0x1402)
+        throw Fault("PCEHawk recorder subset does not support block writes to the IRQ mask");
     {
         detail::BusTraceFetch suppress_nested(*this,cpu);
         write(cpu,address,value);
     }
-    if((pa>>13)==255 && kind[255]==BankKind::io && (pa&8191)<0x400 && vdc.enabled)
+    if((pa>>13)==255 && kind[255]==BankKind::io && (pa&8191)<0x400 && vdc.enabled &&
+       recorder_profile!=RecorderProfile::pcehawk_2_3_1)
         clock_cpu(cpu,1);
     observe_bus_access(*this,cpu,BusTraceDirection::write,BusTraceSpace::mapped,address,pa,value);
 }
 unsigned Bus::write_block_timed(Cpu& cpu,std::uint16_t address,std::uint8_t value,
                                 unsigned remaining_base) {
     const auto pa=physical(cpu,address);
+    if(recorder_profile==RecorderProfile::pcehawk_2_3_1 && (pa>>13)==255 &&
+       kind[255]==BankKind::io && (pa&0x1C03)==0x1402)
+        throw Fault("PCEHawk recorder subset does not support block writes to the IRQ mask");
     {
         detail::BusTraceFetch suppress_nested(*this,cpu);
         remaining_base=write_timed(cpu,address,value,remaining_base);
     }
-    if((pa>>13)==255 && kind[255]==BankKind::io && (pa&8191)<0x400 && vdc.enabled)
+    // PCEHawk 2.3.1's VDC ReadVDC/WriteVDC deduct one PendingCycles
+    // for every access, including block payloads. The default Gear-derived
+    // timing uses two fixed cycles for blocks. Both lowering and interpretation use this
+    // helper, so the explicit recorder mode changes neither dispatch tier.
+    if((pa>>13)==255 && kind[255]==BankKind::io && (pa&8191)<0x400 && vdc.enabled &&
+       recorder_profile!=RecorderProfile::pcehawk_2_3_1)
         clock_cpu(cpu,1); // read/write adds the first fixed cycle; blocks need two.
     observe_bus_access(*this,cpu,BusTraceDirection::write,BusTraceSpace::mapped,address,pa,value);
     return remaining_base;

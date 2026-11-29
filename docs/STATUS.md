@@ -1,5 +1,47 @@
 # Current status — 28 November 2026
 
+## Isolated beam search and per-frame checks
+
+The [beam controller](BEAM_SEARCH.md) ranks input-only alternatives by
+consumer-declared integer observations, retains a bounded frontier, and extends
+selected states. New opt-in paused headless TCP commands evaluate several
+candidates from immutable in-memory CORE handles, with initial and per-frame
+RAM checks. Both candidate and operation deadlines are enforced at settled
+instruction boundaries. Speculative execution never adopts a clone into the
+live game. Failed partial batches retain raw diagnostics and incomplete-work
+labels; they cannot become qualified goals.
+
+Offscreen tests exercise 27 branches across Bomberman '94, Street Fighter II'
+Champion Edition and Ninja Spirit: 135 speculative frames and 3,345,918 fresh
+interpreted instructions, zero native instructions. All three live checkpoint
+payloads remain unchanged. These are short source-bound reference discovery
+tests, not gameplay completion or external TAS synchronization.
+
+An authored emitted-code fixture separately exercises native/reference/repeat
+TCP candidates, exact endpoint CORE comparison under the four-tier-counter
+policy, and unchanged complete live checkpoint files. Controller/adapter tests
+cover transient violations, malformed and incomplete evidence, cleanup failures,
+six-button input masks, and distinct imported versus fresh work. The branch
+kernel also tests pending nonzero filtered PCM and deterministic wall deadlines.
+
+The experimental PCEHawk 2.3.1 recorder profile combines source-observed
+block-port waits, sprite-status behavior, VBlank phases, IRQ polling and live P1
+reads while preserving the existing default timing.
+It is included in consumer/checkpoint identities; authored TCP checkpoint suffix
+tests match complete HOST/CORE bytes and reject cross-profile restores. This
+profile has explicit unsupported-case guards and its own CORE schema 2; ordinary
+hardware CORE schema 1 and module ABI 29 remain unchanged. A frozen private
+prototype reproduces the complete original Ninja Spirit movie plus 600 neutral
+frames: all 31,882 observed game-update CPU registers/full MPR and frame cadence agree,
+and the ending image matches after the documented viewport projection. Public
+runtime/native qualification remains a separate verification step. Independent
+raw checks find 22 of 31 selected full WRAM samples identical; the other nine
+contain 23 differing stack bytes total. The movie-end image differs by 59 pixels
+in a small region, while the ending image is identical. Those strict comparisons
+remain failed; this is gameplay/input synchronization, not whole-state or
+every-pixel equivalence with the historical emulator. Ys III
+remains untouched.
+
 ## Checkpoint/TAS replay discovery
 
 The [checkpoint replay controller](CHECKPOINT_REPLAY.md) runs a recorded baseline,
@@ -76,8 +118,9 @@ payload avoids per-frame file overhead. A separate private 260-observation
 comparison at a common source-bound instruction correctly locates a known
 four-byte projection mismatch at observation 199. This validates the diagnostic
 on real independent-core observations; it is explicitly a failed synchronization
-comparison, not whole-state parity or a successful TAS run. Recorder profiles
-remain metadata/contracts rather than automatically applied compatibility modes.
+comparison, not whole-state parity or a successful TAS run. At that verification
+stage, recorder profiles were metadata/contracts; the limited runtime profile
+described above was added afterward.
 
 The completed full gate passes 3,032 Python tests and the 94-executable /
 four-DLL native suite with unchanged source and binary closure. That full gate

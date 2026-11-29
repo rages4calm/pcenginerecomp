@@ -21,12 +21,45 @@ to a disconnected port. A frame number alone does not identify the same CPU or
 device boundary in different cores.
 
 The importer retains this metadata but does not apply a foreign hardware model.
-The current runtime has no qualified historical PCEHawk compatibility profile.
+An experimental `runtime.recorder_profile = "pcehawk-2.3.1"` profile (host flag
+`--recorder-profile pcehawk-2.3.1`) applies a bounded historical recorder
+configuration. It requires HuCard reset, a bound
+input script, continuous video, explicit immediate VDC accesses, two-button
+controllers and multitap on. The default `hardware` path retains its existing
+timing. [Original WriteVDC/ReadVDC source](https://github.com/TASEmulators/BizHawk/blob/3b4d82defba557bc2c2988d3b03fa77b2b40e4ac/BizHawk.Emulation.Cores/Consoles/PC%20Engine/VDC.cs#L109-L111)
+provides the one-cycle block-port expectation; matching that old core is separate from establishing
+physical hardware accuracy. This is a limited compatibility profile, not an
+implementation of every historical recorder quirk or a full-movie sync promise.
 Do not call input-only BK2 support a promise to reproduce every BizHawk movie.
-An explicit future compatibility profile must bind every effective setting to
+An explicit compatibility profile must bind every effective setting to
 the consumer's build/checkpoint identity, preserve the normal reference path,
 and describe its limits. Environment variables outside that identity are
 insufficient for repeatable checkpoint continuation.
+
+The selected profile is immutable configured state, included in the host's
+checkpoint identity and consumer runtime recipe. Its explicit knobs are:
+
+- One-cycle immediate VDC block-port waits; no sprite collision/overflow status.
+- VBlank status/IRQ phases at 237/243 master ticks and a frame-latched display start.
+- Historical IRQ1-before-timer priority and retirement-boundary polling using the
+  pre-instruction I/mask values. Normal RCR and speed-switch timing stay in use.
+- Live reads of standard P1. P2 through P5 are unplugged; nonzero initial,
+  scripted, restored or remote masks for those ports refuse. Modern controller
+  write/reset behavior remains in use.
+
+This is a tested subset, not a complete copy of the old emulator. Block reads
+from PSG/timer/input/IRQ ports and block writes to the IRQ mask are unsupported.
+Interrupt vectors and first handler opcodes must be in immutable ROM; the
+prologue must begin with PHA, PHX, PHY or NOP and use a RAM stack. These guards
+bound the old recorder's different entry-clock/microstep behavior. Other cases
+stop explicitly instead of silently using guessed compatibility semantics.
+
+Legacy profile CORE schema 2 adds a profile tag and the mutable frame-latched
+display start after the ordinary guest/audio body. Typed decode validates both
+and the configured controller/VDC contract, rejects unfinished instructions,
+and refuses cross-profile state. Ordinary hardware CORE schema 1 bytes and
+module ABI 29 remain unchanged. Outer checkpoint-file schemas are independent
+of this inner CORE version; no foreign emulator state is imported.
 
 For example, historical cores differ in speed-switch accounting, queued VRAM
 accesses, IRQ timing and controller reads. Making a hardware-oriented default
