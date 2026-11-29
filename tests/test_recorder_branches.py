@@ -81,5 +81,30 @@ class RecorderBranchTests(unittest.TestCase):
         self.assertEqual(branched_end['frame'], 7)
 
 
+    def test_novelty_counts_new_code_once_per_session(self):
+        (self.root/'novelty').mkdir()
+        with self.launch('novelty') as client:
+            client.timeout = 90
+            client.advance(3, reference=True)
+            seed = client.call('branch_seed')['branch']
+            batch = lambda: client.call('branch_batch', handle=seed['handle'], payload=encode_plans(
+                [plan([0]*5), plan([1, 0, 0, 0, 0])], reference=True, novelty=True))['branch']['results']
+            first = batch()
+            # The authored ROM is one BRA loop: one identity, new to this session
+            # for every candidate of the first batch (each is measured alone).
+            self.assertEqual([r['novelty'] for r in first], [dict(distinct=1, novel=1, unreadable=0, complete=True)]*2)
+            with self.assertRaises(DevError):
+                client.call('branch_batch', handle=seed['handle'], payload=encode_plans([plan([0, 1, 0, 0, 0])],
+                            reference=True, novelty=True))
+            second = batch()
+            self.assertEqual([r['novelty']['novel'] for r in second], [0, 0])
+            self.assertEqual([r['novelty']['distinct'] for r in second], [1, 1])
+            plain = client.call('branch_batch', handle=seed['handle'], payload=encode_plans([plan([0]*5)], reference=True))
+            self.assertNotIn('novelty', plain['branch']['results'][0])
+            for result in first + second + plain['branch']['results']:
+                client.call('branch_drop', handle=result['handle'])
+            client.call('branch_drop', handle=seed['handle'])
+
+
 if __name__ == '__main__':
     unittest.main()

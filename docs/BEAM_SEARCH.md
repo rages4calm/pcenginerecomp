@@ -168,8 +168,27 @@ For a reviewed consumer, `project.prepare_launch(..., dev_port=0,
 start_paused=True, checkpoint_dir=private_directory, reference_enabled=True,
 dev_branches=True)` returns the opt-in argv. Use a headless build; desktop,
 title adapters, capture/bus observers, WAV and BRAM export are refused; a bound
-input script and the recorder profile are allowed. This first version searches declared RAM observations; it does not
-collect source-identity novelty inside speculative branches.
+input script and the recorder profile are allowed.
+
+## Ranking by new code
+
+A policy with `"novelty": true` may use two extra score terms besides its RAM
+observations: `novel_identities` and `distinct_identities`. The TCP backend then
+sends `PBR2` requests (a flags byte after the magic; `PBR1` is unchanged), and the
+host records, per candidate, every executed source identity (logical PC, all
+eight MPR bytes, exact instruction bytes). Each result carries `novelty`:
+`distinct` identities that candidate retired, how many were `novel` (never seen
+by this branch session), `unreadable` fetches, and whether the counts are
+`complete` (at most 65,536 identities per candidate).
+
+Each candidate is measured only against identities from **earlier committed
+batches**, not against its siblings, so a batch ranks fairly. Only a fully
+committed batch extends the session's seen set (bounded at 4,194,304); a refused
+or failed batch leaves it unchanged, like endpoint handles. A policy scoring
+`[{"name": "novel_identities", "direction": "max"}]` therefore pushes the beam
+toward code the session has not executed yet. Novelty is diagnostic: it counts
+identities, it is not a capture to compile from, and a candidate's new code still
+needs ordinary capture and native qualification.
 
 The launch-plan CLI also accepts `--dev-branches` alongside `--dev-port`,
 `--start-paused` and `--checkpoint-dir`. Start its reviewed argv in a separate
