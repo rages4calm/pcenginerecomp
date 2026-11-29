@@ -1,0 +1,69 @@
+name: Verification
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gate:
+    # The same full gate run locally before every merge: authored fixtures only,
+    # no game, BIOS or private media. Desktop/SDL is off; check.py skips it.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            python: '3.11'
+          - os: windows-latest
+            python: '3.14'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 150
+    env:
+      SDL_VIDEODRIVER: dummy
+      SDL_AUDIODRIVER: dummy
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install Ninja (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y ninja-build
+      - name: Identify the checkout to Git-bound tests
+        run: |
+          git config --global user.name "CI"
+          git config --global user.email "ci@invalid"
+      - name: Audit tracked files
+        run: python scripts/audit_public.py
+      - name: Configure
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then extra="-DCMAKE_CXX_COMPILER=clang++"; fi
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release $extra
+      - name: Build
+        run: cmake --build build --parallel
+      - name: Full gate
+        run: python scripts/check.py --build build --python-timeout 7200
+      - name: Toolkit doctor
+        run: python -m pcerecomp doctor
+
+  optional-chd-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.11'
+      - run: python scripts/bootstrap_chd.py --cc clang
+      - run: python -m pcerecomp doctor
