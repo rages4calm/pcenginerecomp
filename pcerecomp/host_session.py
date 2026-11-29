@@ -27,33 +27,37 @@ def offscreen_environment(base=None):
 @contextmanager
 def owned_session(argv, output, name, *, environment=None, start_timeout=30, call_timeout=180, journal=True):
     from scripts.dev_client import DevClient
+    from .process_journal import tracked
     output = Path(output)
     stdout_path, stderr_path = output/f'{name}.stdout', output/f'{name}.stderr'
     with stdout_path.open('xb') as stdout, stderr_path.open('xb') as stderr:
         process = subprocess.Popen([str(part) for part in argv], env=offscreen_environment(environment),
                                    stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr,
                                    creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
-        try:
-            deadline = time.monotonic() + start_timeout
-            while True:
-                text = stderr_path.read_text(encoding='utf-8', errors='replace')
-                match = re.search(r'PCE_DEV_PORT=(\d+)', text)
-                if match:
-                    break
-                if process.poll() is not None or time.monotonic() >= deadline:
-                    raise ValueError(f'{name} host did not start: {text[-1000:]}')
-                time.sleep(0.02)
-            with DevClient(int(match[1]), timeout=30, journal=output/f'{name}.tcp.jsonl' if journal else None) as client:
-                client.timeout = call_timeout
-                yield client
-                client.call('quit')
-            if process.wait(timeout=30) != 0:
-                raise ValueError(f'{name} host refused or faulted')
-        finally:
-            if process.poll() is None:
-                process.terminate()
-                try:
-                    process.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    process.kill()
-                    process.wait(timeout=5)
+        with tracked(process, label=name, executable=argv[0], evidence=output) as exit_record:
+            try:
+                deadline = time.monotonic() + start_timeout
+                while True:
+                    text = stderr_path.read_text(encoding='utf-8', errors='replace')
+                    match = re.search(r'PCE_DEV_PORT=(\d+)', text)
+                    if match:
+                        break
+                    if process.poll() is not None or time.monotonic() >= deadline:
+                        raise ValueError(f'{name} host did not start: {text[-1000:]}')
+                    time.sleep(0.02)
+                with DevClient(int(match[1]), timeout=30, journal=output/f'{name}.tcp.jsonl' if journal else None) as client:
+                    client.timeout = call_timeout
+                    yield client
+                    client.call('quit')
+                if process.wait(timeout=30) != 0:
+                    raise ValueError(f'{name} host refused or faulted')
+            finally:
+                if process.poll() is None:
+                    exit_record['ended_by'] = 'owner-terminate'
+                    process.terminate()
+                    try:
+                        process.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        exit_record['ended_by'] = 'owner-kill'
+                        process.kill()
+                        process.wait(timeout=5)
