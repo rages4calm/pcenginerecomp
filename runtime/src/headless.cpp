@@ -590,6 +590,9 @@ int main(int argc, char** argv) {
         if(recorder_profile&&std::string(recorder_profile)!="hardware"&&std::string(recorder_profile)!="pcehawk-2.3.1")
             throw pce::Fault("--recorder-profile requires hardware or pcehawk-2.3.1");
         const bool legacy_recorder=recorder_profile&&std::string(recorder_profile)=="pcehawk-2.3.1";
+#ifndef PCE_RECORDER_PROFILE_MODULE_V1
+        if(legacy_recorder)throw pce::Fault("PCEHawk recorder profile requires a regenerated recorder-capable native module");
+#endif
         if(legacy_recorder&&branches_enabled)throw pce::Fault("recorder profile cannot be combined with branch evaluation");
         if(reference_enabled && (!dev_port || !dev_start_paused || std::string(dev_start_paused)!="on" || output_mode!="continuous" || bram_out_path))
             throw pce::Fault("--dev-reference on requires continuous paused TCP startup and excludes BRAM export");

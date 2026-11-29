@@ -5,6 +5,10 @@ import os
 import subprocess
 import sys
 from build_config import cmake_cache
+try:
+    from check_environment import normalized_test_environment
+except ModuleNotFoundError:
+    from scripts.check_environment import normalized_test_environment
 
 root = Path(__file__).resolve().parent.parent
 
@@ -24,7 +28,7 @@ parser.add_argument("--python-timeout", type=python_timeout, default=600,
 args = parser.parse_args()
 cache=cmake_cache(args.build,os.environ.get("PCE_TEST_CMAKE_CACHE"))
 desktop_enabled=cache is not None and "PCE_BUILD_DESKTOP:BOOL=ON" in cache.read_text(encoding="utf-8").splitlines()
-environment=os.environ.copy()
+environment=normalized_test_environment(os.environ)
 if cache is not None:
     environment["PCE_TEST_CMAKE_CACHE"]=str(cache)
 environment["PCE_TEST_DESKTOP"]=str(args.build.resolve()/("pce-desktop.exe" if os.name=="nt" else "pce-desktop")) if desktop_enabled else "disabled"

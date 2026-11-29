@@ -313,6 +313,7 @@ struct Bus {
     bool recorder_instruction_active=false, recorder_pre_i=true;
     std::uint8_t recorder_pre_irq_mask=0;
     void set_recorder_profile(RecorderProfile);
+    void validate_recorder_block(const Cpu&,std::uint8_t opcode) const;
     // Explicit analysis sandbox, not a completed PC Engine memory/device model.
     std::array<BankKind,256> kind{};
     std::array<std::uint64_t,256> generation{};

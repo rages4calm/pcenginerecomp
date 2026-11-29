@@ -105,6 +105,17 @@ def _choice(value, values, name):
         raise ValueError(f"{name} must be one of {values}")
 
 
+def _validate_recorder_runtime(runtime, *, hucard_boot, input_script):
+    """One recorder recipe contract shared by preparation and admission."""
+    if 'recorder_profile' not in runtime:
+        return
+    _choice(runtime['recorder_profile'], ('hardware', 'pcehawk-2.3.1'), 'recorder_profile')
+    if runtime['recorder_profile'] != 'hardware' and (not hucard_boot or not input_script
+            or runtime['video'] != 'continuous' or runtime.get('vdc_access') != 'immediate'
+            or runtime['joypad'] != 2 or runtime['multitap'] != 'on'):
+        raise ValueError('Historical recorder profile requires HuCard/input script/continuous/immediate/two-button/multitap on')
+
+
 def _file(base, entry, name):
     _table(entry, {"path", "sha256"}, name=name)
     if not isinstance(entry["path"], str) or not entry["path"]:
@@ -625,6 +636,11 @@ def _verify(descriptor: Path, *, allow_revision_override=False,
                 or trace['profile'] != 'software-access-callback-v1'
                 or trace['code_fetch'] != 'separate-v1'):
             raise ValueError('Unsupported bus trace module contract')
+    if 'recorder_profile' in manifest:
+        from .emitter import _recorder_profile_contract
+        recorder = _table(manifest['recorder_profile'], {'schema','profile','protocol'}, name='module.recorder_profile')
+        if type(recorder['schema']) is not int or recorder != _recorder_profile_contract():
+            raise ValueError('Unsupported recorder profile module contract')
     if 'observation_profile' in module:
         _module_observation_profile(base, module['observation_profile'], files, manifest)
     admitted_history = None
@@ -678,12 +694,9 @@ def _verify(descriptor: Path, *, allow_revision_override=False,
         _choice(runtime["vdc_access"], ("queued", "immediate"), "vdc_access")
         if not (reset_boot or "bios" in config or runtime["video"] == "continuous"):
             raise ValueError("vdc_access requires an enabled clocked VDC profile")
-    if 'recorder_profile' in runtime:
-        _choice(runtime['recorder_profile'], ('hardware', 'pcehawk-2.3.1'), 'recorder_profile')
-        if runtime['recorder_profile'] != 'hardware' and (not hucard_boot or 'input_script' not in config
-                or runtime['video'] != 'continuous' or runtime.get('vdc_access') != 'immediate'
-                or runtime['joypad'] != 2 or runtime['multitap'] != 'on'):
-            raise ValueError('Historical recorder profile requires HuCard/input script/continuous/immediate/two-button/multitap on')
+    _validate_recorder_runtime(runtime, hucard_boot=hucard_boot, input_script='input_script' in config)
+    if runtime.get('recorder_profile','hardware') != 'hardware' and 'recorder_profile' not in manifest:
+        raise ValueError('Historical recorder profile requires a regenerated recorder-capable native module')
     if "audio" in runtime:
         _choice(runtime["audio"], ("on", "off"), "audio")
     if {"audio_profile", "audio_rate", "audio_timing"} & runtime.keys():

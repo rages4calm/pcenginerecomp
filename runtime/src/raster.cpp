@@ -197,6 +197,9 @@ void Bus::sync(const Cpu& cpu) {
 void Bus::begin_instruction(Cpu& cpu) {
     sync(cpu);
     if(recorder_profile==RecorderProfile::pcehawk_2_3_1) {
+        const auto opcode=peek(physical(cpu,cpu.pc));
+        if(opcode && (*opcode==0x73 || *opcode==0xC3 || *opcode==0xD3 || *opcode==0xE3 || *opcode==0xF3))
+            validate_recorder_block(cpu,*opcode);
         recorder_instruction_active=true;recorder_pre_i=(cpu.p&I)!=0;
         recorder_pre_irq_mask=irq.mask;cpu.irq_sampled=0;return;
     }

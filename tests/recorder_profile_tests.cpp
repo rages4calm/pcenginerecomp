@@ -6,6 +6,7 @@
 #include <limits>
 #include <memory>
 #include <stdexcept>
+#include <vector>
 
 namespace {
 unsigned checks=0;
@@ -153,12 +154,57 @@ void sprite_status() {
         require((w.status&1)==(profile==pce::RecorderProfile::hardware?1:0),"recorder collision status differs");
     }
 }
+void block_subset() {
+    for(unsigned opcode:{0x73U,0xC3U,0xD3U,0xE3U,0xF3U})for(unsigned length:{0U,3U})
+    for(unsigned speed:{3U,12U})for(unsigned context=0;context<5;++context) {
+        auto b=configured(pce::RecorderProfile::pcehawk_2_3_1);pce::Cpu c;
+        c.mpr={255,248,0,0,0,0,0,0};c.pc=context==3?0x21FF:0xE000;c.p=pce::I|pce::T;
+        c.a=0x57;c.x=0x83;c.y=0xA1;c.clock_divisor=speed;
+        if(context==4) {b->enable_work_ram_mirrors();c.mpr[2]=0xF9;}
+        unsigned source=context==1?0x21FE:context==4?0x41FF:0x2300;
+        unsigned destination=context==2?0x21FE:0x2400;
+        for(unsigned i=0;i<8192;++i)(*b->bytes)[0x1F0000+i]=std::uint8_t(i*37+11);
+        const std::uint8_t code[]={std::uint8_t(opcode),std::uint8_t(source),std::uint8_t(source>>8),
+            std::uint8_t(destination),std::uint8_t(destination>>8),std::uint8_t(length),0};
+        for(unsigned i=0;i<7;++i)(*b->bytes)[b->backing_address(pce::Bus::physical(c,std::uint16_t(c.pc+i)))]=code[i];
+        std::vector<std::uint8_t> expected(b->bytes->begin()+0x1F0000,b->bytes->begin()+0x1F2000);
+        // Independent byte-array oracle, with NO stack save. Direction and
+        // alternating endpoints follow the recorder source's five variants.
+        for(unsigned n=0;n<length;++n) {
+            const unsigned from=(source+(opcode==0xC3?65536-n:opcode==0xF3?n%2:n))%65536;
+            const unsigned to=(destination+(opcode==0xC3?65536-n:opcode==0xD3?0:opcode==0xE3?n%2:n))%65536;
+            expected[to%8192]=expected[from%8192];
+        }
+        const auto pc=c.pc;pce::interpret_step(*b,c,std::numeric_limits<std::uint64_t>::max());
+        require(std::equal(expected.begin(),expected.end(),b->bytes->begin()+0x1F0000),"recorder no-stack block payload differs");
+        require(c.a==0x57&&c.x==0x83&&c.y==0xA1&&c.sp==255&&c.pc==pc+7&&c.p==pce::I,"recorder no-stack block registers differ");
+        require(c.cycles==17+6*length&&c.ticks==std::uint64_t(17+6*length)*speed,"recorder zero/nonzero block clock differs");
+        require(c.interpreter_steps==1&&c.interpreter_block_steps==1&&c.block_bytes==length,"recorder block accounting differs");
+    }
+    const auto attempt=[](unsigned opcode,unsigned source,unsigned destination,unsigned length,unsigned pc=0xE000,bool mirror=false) {
+        auto b=configured(pce::RecorderProfile::pcehawk_2_3_1);pce::Cpu c;
+        c.mpr={255,248,0,0,0,0,0,0};c.pc=static_cast<std::uint16_t>(pc);c.p=pce::I|pce::T;
+        if(mirror) {b->enable_work_ram_mirrors();c.mpr[2]=0xF9;}
+        const std::uint8_t code[]={std::uint8_t(opcode),std::uint8_t(source),std::uint8_t(source>>8),
+            std::uint8_t(destination),std::uint8_t(destination>>8),std::uint8_t(length),std::uint8_t(length>>8)};
+        for(unsigned i=0;i<7;++i)(*b->bytes)[b->backing_address(pce::Bus::physical(c,std::uint16_t(pc+i)))]=code[i];
+        const std::vector<std::uint8_t> old(b->bytes->begin(),b->bytes->end());const auto old_p=c.p;
+        refused([&]{pce::interpret_step(*b,c,std::numeric_limits<std::uint64_t>::max());},"unsupported recorder block accepted");
+        require(std::equal(old.begin(),old.end(),b->bytes->begin())&&c.sp==255&&c.pc==pc&&c.p==old_p&&!c.ticks&&!c.interpreter_steps&&!b->recorder_instruction_active,
+                "common recorder block guard ran after payload/clock mutation");
+    };
+    for(unsigned opcode:{0x73U,0xC3U,0xD3U,0xE3U,0xF3U})attempt(opcode,0x2300,0x2400,1,0x2400);
+    attempt(0x73,0x2300,0x4400,1,0x2400,true); // Mirrored destination overwrites opcode.
+    attempt(0x73,0x1000,0x2400,1);
+    attempt(0xE3,0x2300,0x1401,2);
+    attempt(0xC3,0x2300,0x1403,2);
+}
 
 }
 int main() {
     try {
         for(auto profile:{pce::RecorderProfile::hardware,pce::RecorderProfile::pcehawk_2_3_1})
             for(bool read:{false,true})for(unsigned speed:{3U,12U})transfer(read,profile,speed);
-        checkpoint();live_pad();irq_subset();vblank_checkpoint();sprite_status();std::cout<<checks<<" recorder profile checks passed\n";return 0;
+        checkpoint();live_pad();irq_subset();vblank_checkpoint();sprite_status();block_subset();std::cout<<checks<<" recorder profile checks passed\n";return 0;
     }catch(const std::exception& error){std::cerr<<error.what()<<'\n';return 1;}
 }

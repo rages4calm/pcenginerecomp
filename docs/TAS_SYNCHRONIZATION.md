@@ -46,9 +46,14 @@ checkpoint identity and consumer runtime recipe. Its explicit knobs are:
 - Live reads of standard P1. P2 through P5 are unplugged; nonzero initial,
   scripted, restored or remote masks for those ports refuse. Modern controller
   write/reset behavior remains in use.
+- Historical block transfers retain A/X/Y without the hardware-mode stack
+  saves, and an encoded zero length transfers zero bytes in 17 cycles. Both
+  execution paths perform the translated transfer operations directly.
 
 This is a tested subset, not a complete copy of the old emulator. Block reads
 from PSG/timer/input/IRQ ports and block writes to the IRQ mask are unsupported.
+Block writes that overwrite the current opcode, including backing-memory
+aliases, also refuse: the old recorder's opcode refetch microsteps are unmodeled.
 Interrupt vectors and first handler opcodes must be in immutable ROM; the
 prologue must begin with PHA, PHX, PHY or NOP and use a RAM stack. These guards
 bound the old recorder's different entry-clock/microstep behavior. Other cases
@@ -60,6 +65,12 @@ and the configured controller/VDC contract, rejects unfinished instructions,
 and refuses cross-profile state. Ordinary hardware CORE schema 1 bytes and
 module ABI 29 remain unchanged. Outer checkpoint-file schemas are independent
 of this inner CORE version; no foreign emulator state is imported.
+
+Native modules must declare the current `direct-recorder-block-v1` capability.
+The preparer emits it, Python/CMake validate it, and hosts refuse recorder mode
+for older modules until they are regenerated. Hardware mode still accepts older
+compatible modules. Audited build/continuation checks retain complete generated
+byte comparisons; a capability declaration alone is not execution evidence.
 
 For example, historical cores differ in speed-switch accounting, queued VRAM
 accesses, IRQ timing and controller reads. Making a hardware-oriented default

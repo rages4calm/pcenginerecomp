@@ -13,6 +13,16 @@ from pcerecomp import project
 
 
 class ConsumerProjectTests(unittest.TestCase):
+    def test_recorder_module_capability_is_typed_and_exact(self):
+        from pcerecomp.emitter import _recorder_profile_contract
+        baseline=json.loads((self.root/'module.json').read_bytes())
+        valid=_recorder_profile_contract()
+        self.set_manifest(baseline|{'recorder_profile':valid});self.verify()
+        for key,value in (('schema',True),('schema',1.0),('profile','other'),
+                          ('protocol','interpret-per-op'),('extra',1)):
+            self.set_manifest(baseline|{'recorder_profile':valid|{key:value}})
+            with self.subTest(key=key,value=value),self.assertRaises(ValueError):self.verify()
+
     def test_branch_launch_is_explicit_and_does_not_change_checkpoint_recipe(self):
         checked = self.verify()
         baseline = project.checkpoint_context(checked)
