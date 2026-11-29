@@ -181,13 +181,35 @@ Our comparisons must state exactly which raw domains and phase they checked.
 ## Ninja Spirit investigation
 
 The imported USA movie's exact ROM binding and all input frames are verified.
-Both the toolkit interpreter and its generated native code execute the input
-stream, but the observed playthrough diverges from the original recording core.
-The initial visible demonstration was therefore premature. A native instruction
-count does not qualify it as a working TAS replay.
+Without a recorder profile, both the toolkit interpreter and its generated native
+code execute the input stream but diverge from the original recording core, and an
+early visible demonstration was premature. Input order and a simple one-frame
+shift did not explain it; the cause was recorder-specific CPU, device and input
+timing.
 
-The independent original-core baseline and dense, read-only observations are
-retained privately. Input order and a simple one-frame shift do not explain the
-failure. Timing/controller controls improve some early differences without
-closing the later gameplay divergence. This remains an open synchronization
-investigation; there is no completed-TAS or game-completion claim.
+With `pcehawk-2.3.1` selected, the original 31,776 movie frames plus 600 neutral
+frames now replay through the ending in a freshly prepared, audited consumer:
+
+- Interpreter reference: 711,728,215 interpreted instructions, zero native,
+  71,447 complete source identities, natural quit.
+- Generated native code from that capture: 711,728,215 native instructions, zero
+  interpreted, zero guard misses, the identical 71,447-identity source-hit ledger,
+  and every host status field equal to the reference at seven boundaries (frames
+  1,700 to 32,376) apart from the execution tier and its two step counters. Full
+  WRAM and guest RGB are byte-identical at the movie end and the ending.
+- From the frame-21,400 native checkpoint, 600 frames across the frame-21,697
+  timing race: native and repeat checkpoints are byte-identical; native, repeat
+  and interpreter source-hit ledgers agree (15,439 identities, 14,152,868
+  instructions each); the typed native/interpreter HOST/CORE comparison is equal
+  with only the four tier counters projected.
+- Against the original BizHawk 2.3.1 core: the ending image matches exactly under
+  the source-determined viewport projection (toolkit 352x242 cropped to rows
+  4..237 equals the original 352x234). An earlier private profile run matched all
+  31,882 observed game-update CPU register/full-MPR samples and frame cadence.
+
+The strict raw comparisons against the original core still fail and are retained:
+the movie-end frame differs by 59 pixels in a small region, and an earlier private
+audit of the profile found nine of 31 sampled full WRAM snapshots containing 23
+differing stack bytes in total. Claim
+gameplay, cadence and ending synchronization, not all-RAM, all-pixel or core
+parity. The movie, ROM, captures and generated code stay private.

@@ -119,6 +119,15 @@ TAS synchronization. All sweeps run in isolated headless hosts. See
 [external TAS synchronization](docs/TAS_SYNCHRONIZATION.md) for recorder settings,
 independent state comparison and the current replay limitations.
 
+An opt-in `pcehawk-2.3.1` recorder profile reproduces the timing of the
+emulator a published movie was recorded on. With it, the complete
+[Ninja Spirit TAS](https://tasvideos.org/6450S) (31,776 movie frames plus 600 neutral
+frames) plays to its ending entirely as generated native code: 711,728,215 native
+instructions, zero interpreted, zero guard misses, with the ending image matching
+the original recording emulator. This is gameplay and ending synchronization, not
+whole-state parity with that emulator; the measured limits are in
+[TAS synchronization](docs/TAS_SYNCHRONIZATION.md).
+
 [Gameplay adapters](docs/TITLE_ADAPTERS.md) let ports add their own optional
 settings through the existing host and launcher. The
 [authored example](examples/title-adapter/README.md) demonstrates independent

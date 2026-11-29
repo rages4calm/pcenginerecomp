@@ -1,4 +1,35 @@
-# Current status — 28 November 2026
+# Current status — 29 November 2026
+
+## Native Ninja Spirit TAS replay under the recorder profile
+
+The published [Ninja Spirit TAS](https://tasvideos.org/6450S) now replays to its
+ending as generated native code in a freshly prepared, audited consumer, using the
+`pcehawk-2.3.1` recorder profile. Original 31,776 movie frames plus 600 neutral
+frames, no input-row shifts or ROM edits:
+
+| Run | Native | Interpreted | Guard misses | Source identities |
+| --- | ---: | ---: | ---: | ---: |
+| Interpreter reference | 0 | 711,728,215 | — | 71,447 |
+| Native full movie | 711,728,215 | 0 | 0 | 71,447 |
+| Fork from frame 21,400, native (600 frames) | 14,152,868 | 0 | 0 | 15,439 |
+| Same fork, native repeat | 14,152,868 | 0 | 0 | 15,439 |
+| Same fork, interpreter | 0 | 14,152,868 | — | 15,439 |
+
+The native full-movie ledger equals the reference ledger, and every host status
+field matches at seven boundaries apart from the tier and its two step counters.
+Endpoint WRAM and RGB are byte-identical at frames 31,776 and 32,376. The fork's
+native and repeat checkpoints are byte-identical, and its typed native/interpreter
+HOST/CORE comparison is equal with only the four tier counters projected. The ending
+image matches the original BizHawk 2.3.1 core under the documented viewport
+projection; the movie-end frame's 59-pixel difference and the earlier stack-byte
+WRAM differences remain, so this is gameplay and ending synchronization rather than
+whole-state parity. See [TAS synchronization](TAS_SYNCHRONIZATION.md).
+
+The batch also fixes native catalogue admission for the recorder-profile emitter:
+its new source hash had not been registered, so every catalogue refused it and
+rejected the manifest's `recorder_profile` field. The full gate passes 3,088 Python
+tests and the native suite. All runs are headless; Ys III is untouched.
+
 
 ## Isolated beam search and per-frame checks
 
