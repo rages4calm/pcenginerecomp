@@ -51,18 +51,30 @@ jobs:
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
           cmake --build build --parallel
           python scripts/check.py --build build --python-timeout 7200
-      # The runner's standalone LLVM predates what its MSVC STL requires, so
-      # Windows uses MSVC itself. Consumer builds inside the gate need the same
-      # developer environment, so all three run in one shell.
-      - name: Configure, build and gate (Windows, MSVC)
+      # The toolkit's audited builds refuse ambient compiler environments such as
+      # MSVC's INCLUDE/LIB, and the runner's standalone LLVM is too old for its MSVC
+      # STL. Use a self-contained LLVM-MinGW toolchain (the supported Windows
+      # setup), pinned to one release and verified by its published SHA256.
+      - name: Install pinned LLVM-MinGW (Windows)
         if: runner.os == 'Windows'
-        shell: cmd
+        shell: pwsh
         run: |
-          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath`) do set VSROOT=%%i
-          call "%VSROOT%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=cl || exit /b 1
-          cmake --build build --parallel || exit /b 1
-          python scripts\check.py --build build --python-timeout 7200 || exit /b 1
+          $zip = Join-Path $env:RUNNER_TEMP 'llvm-mingw.zip'
+          Invoke-WebRequest -Uri 'https://github.com/mstorsjo/llvm-mingw/releases/download/20261117/llvm-mingw-20261117-ucrt-x86_64.zip' -OutFile $zip
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+          if ($hash -ne '4d002e330a0f703625aa5ccbc37e96f8f824413e163bfc7336774aabd2c3a412') { throw "llvm-mingw SHA256 mismatch: $hash" }
+          Expand-Archive $zip -DestinationPath $env:RUNNER_TEMP
+          Add-Content $env:GITHUB_PATH (Join-Path $env:RUNNER_TEMP 'llvm-mingw-20261117-ucrt-x86_64\bin')
+          # The default TEMP is an 8.3 short path (RUNNER~1); use the long form.
+          foreach ($name in 'TEMP','TMP','TMPDIR') { Add-Content $env:GITHUB_ENV "$name=$env:RUNNER_TEMP" }
+      - name: Configure, build and gate (Windows, LLVM-MinGW)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          clang++ --version
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=clang++
+          cmake --build build --parallel
+          python scripts/check.py --build build --python-timeout 7200
       - name: Toolkit doctor
         run: python -m pcerecomp doctor
 
