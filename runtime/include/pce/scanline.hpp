@@ -14,6 +14,7 @@ struct CheckpointAccess;
 // not serialized, and after a checkpoint restore it is absent until the next
 // complete frame. line_scroll holds the BXR/BYR each displayed line used.
 struct FrameVideoState {
+    bool valid=false; // Set only when a completed frame is latched.
     std::uint64_t sequence=0;
     std::array<std::uint16_t,32768> vram{};
     std::array<std::uint16_t,512> palette{};
@@ -41,7 +42,9 @@ public:
     void capture_state(bool on);
     bool capturing() const { return state_back_!=nullptr; }
     // The state of the latest completed frame, or nullptr before one completes.
-    const FrameVideoState* state() const { return state_front_ && state_front_->sequence==sequence_ ? state_front_.get():nullptr; }
+    const FrameVideoState* state() const {
+        return state_front_ && state_front_->valid && state_front_->sequence==sequence_ ? state_front_.get():nullptr;
+    }
     // Raster/VDC integration, not host presentation entry points.
     void register_write(const Vdc&, unsigned index, bool high);
     void latch_y(const Vdc&);

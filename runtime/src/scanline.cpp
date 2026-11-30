@@ -134,7 +134,7 @@ void VideoOutput::frame_boundary(const Vdc& vdc, const Vce* palette) {
         // VRAM, palette, registers and SAT as the frame completed; its lines
         // already recorded their own scroll while they were displayed.
         auto& state=*state_back_;
-        state.sequence=sequence_;state.vram=*vdc.vram;state.vdc_registers=vdc.reg;state.satb=vdc.satb;
+        state.valid=true;state.sequence=sequence_;state.vram=*vdc.vram;state.vdc_registers=vdc.reg;state.satb=vdc.satb;
         if(palette) {state.palette=palette->palette;state.vce_control=palette->control;}
         std::swap(state_front_,state_back_);
         state_back_->line_displayed.fill(false);

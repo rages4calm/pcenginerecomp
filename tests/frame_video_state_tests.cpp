@@ -35,6 +35,7 @@ void latch() {
     auto m=machine();auto& b=m->bus;
     require(!b.vdc.video.capturing() && !b.vdc.video.state(),"capture is on by default");
     b.vdc.video.capture_state(true);
+    require(!b.vdc.video.state(),"capture reported a frame before one was latched");
     complete_frame(*m);  // Align to a frame start.
     advance(*m,100*line);reg(b.vdc,7,0x34);  // Mid-frame BXR change, as a raster split does.
     complete_frame(*m);
