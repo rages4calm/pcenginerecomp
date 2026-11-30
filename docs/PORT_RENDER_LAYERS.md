@@ -80,6 +80,14 @@ diagnostic state, not guest state. Checkpoints are byte-identical with or withou
 it, and after a restore `video_state()` is `nullptr` until the next complete
 frame. A renderer should then return `false` to publish the guest frame.
 
+### Publish and fallback counters
+
+With a port view, TCP `status` and the final report carry `port_renderer`:
+`view`, `published` and `fallback` counts, plus `last_width`, `last_height` and
+`last_published`. Counts are per completed guest frame, and redraws of the same
+frame are not counted, so `fallback / (published + fallback)` is the real
+fallback rate of a play session.
+
 ## Reconstruction, timing and checkpoints
 
 Use [PresentationHistory](PRESENTATION_HISTORY.md) to compare the original-size
