@@ -70,6 +70,19 @@ class ParallelCheckTests(unittest.TestCase):
         self.assertEqual(parallel_check._order(['a', 'b', 'c', 'test_check_cli'], {'a': 1.0, 'b': 9.0}),
                          (['test_check_cli'], ['c', 'b', 'a']))  # Unknown first, then longest first.
 
+    def test_compile_heavy_modules_never_exceed_their_slot_cap(self):
+        marker = (self.root/'busy').as_posix()
+        heavy = (f'import os, time  # cmake_args\n'
+                 f'        try:\n            os.mkdir({marker!r})\n'
+                 f'        except FileExistsError:\n            self.fail("two compile-heavy modules overlapped")\n'
+                 f'        time.sleep(0.5); os.rmdir({marker!r})')
+        for index in range(3):
+            self.write(f'test_heavy{index}', heavy)
+            self.write(f'test_light{index}', 'self.assertTrue(True)')
+        self.assertEqual(parallel_check.heavy_modules(self.root), {f'test_heavy{i}' for i in range(3)})
+        code, text = self.run_check(heavy_jobs=1)
+        self.assertEqual(code, 0, text)
+
     def test_a_timeout_is_a_failure(self):
         native = [('native-hang', [sys.executable, '-c', 'import time; time.sleep(30)'], None)]
         out = io.StringIO()

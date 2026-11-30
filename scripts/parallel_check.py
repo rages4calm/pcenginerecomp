@@ -17,6 +17,10 @@ import time
 # Structural checks that fail on one-line mistakes: suite counts, reviewed
 # source and emitter hashes, catalogue contracts and CLI wiring.
 QUICK = ('test_check_cli', 'test_reviewed_sources', 'test_native_catalog', 'test_cli', 'test_abi')
+# Modules that compile consumers carry their own build deadlines. Running too
+# many at once on a small machine makes those builds miss them, so at most
+# heavy_jobs compile-heavy modules run concurrently; light jobs fill the rest.
+HEAVY_PATTERN = re.compile(r"'--build'|\"--build\"|project\.build\(|build_recovery\.build\(|cmake_args|PCE_TEST_CMAKE_CACHE")
 DURATIONS = 'check-durations.json'
 FAILED = 'check-failed.json'
 LOGS = 'check-logs'
@@ -25,6 +29,11 @@ LOGS = 'check-logs'
 def python_jobs(root):
     return {path.stem: [sys.executable, '-m', 'unittest', 'discover', '-s', 'tests', '-p', path.name]
             for path in sorted((root/'tests').glob('test_*.py'))}
+
+
+def heavy_modules(root):
+    return {path.stem for path in (root/'tests').glob('test_*.py')
+            if HEAVY_PATTERN.search(path.read_text(encoding='utf-8', errors='replace'))}
 
 
 def _read(path, default):
@@ -48,9 +57,12 @@ def _tail(path, lines=40):
         return '(no log)'
 
 
-def run(root, build, environment, native, *, jobs, python_timeout, rerun_failed=False, keep_going=False, out=sys.stdout):
+def run(root, build, environment, native, *, jobs, python_timeout, rerun_failed=False, keep_going=False,
+        heavy_jobs=None, out=sys.stdout):
     """native: ordered list of (name, command, env-or-None). Returns the process exit code."""
     root, build = Path(root), Path(build).resolve()
+    heavy_jobs = max(1, jobs // 2) if heavy_jobs is None else heavy_jobs
+    heavy = heavy_modules(root)
     commands = {name: (command, environment, python_timeout) for name, command in python_jobs(root).items()}
     for name, command, env in native:
         commands[name] = (command, env, 60)
@@ -89,8 +101,12 @@ def run(root, build, environment, native, *, jobs, python_timeout, rerun_failed=
             running = {}
             while pending or running:
                 while pending and len(running) < jobs and (keep_going or not any(r[0] != 0 for r in results.values())):
-                    name = pending.pop(0)
-                    running[pool.submit(execute, name)] = name
+                    busy = sum(name in heavy for name in running.values())
+                    choice = next((name for name in pending if name not in heavy or busy < heavy_jobs), None)
+                    if choice is None:
+                        break  # Only heavy jobs remain and their slots are full.
+                    pending.remove(choice)
+                    running[pool.submit(execute, choice)] = choice
                 if not running:
                     break
                 done, _ = wait(running, return_when=FIRST_COMPLETED)

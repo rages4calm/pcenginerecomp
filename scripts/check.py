@@ -27,6 +27,8 @@ parser.add_argument("--jobs", type=int, default=0,
                     help="run Python modules and native suites in parallel with this many workers, fail-fast (default: serial)")
 parser.add_argument("--rerun-failed", action="store_true",
                     help="with --jobs: run only the jobs that failed or never started in the last parallel run")
+parser.add_argument("--heavy-jobs", type=int, default=None,
+                    help="with --jobs: at most this many compile-heavy test modules at once (default: half of --jobs)")
 parser.add_argument("--keep-going", action="store_true", help="with --jobs: keep starting jobs after a failure")
 parser.add_argument("--python-timeout", type=python_timeout, default=600,
                     help="finite wall deadline for the complete Python suite in seconds (1..86400; default 600)")
@@ -141,8 +143,8 @@ if args.jobs:
         if names[name]>1:name=f"{name}-{names[name]}"
         jobs.append((name,command,env))  # None inherits the process environment, as the serial runs do
     raise SystemExit(run(root,args.build,environment,jobs,jobs=args.jobs,python_timeout=args.python_timeout,
-                         rerun_failed=args.rerun_failed,keep_going=args.keep_going))
-if args.rerun_failed or args.keep_going:parser.error("--rerun-failed and --keep-going require --jobs")
+                         rerun_failed=args.rerun_failed,keep_going=args.keep_going,heavy_jobs=args.heavy_jobs))
+if args.rerun_failed or args.keep_going or args.heavy_jobs is not None:parser.error("--rerun-failed, --keep-going and --heavy-jobs require --jobs")
 subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "tests", "-p", "test_*.py", "-v"], cwd=root, env=environment, check=True, timeout=args.python_timeout)
 for command,env in entries:
     if env is None:subprocess.run(command,cwd=root,check=True,timeout=60)
