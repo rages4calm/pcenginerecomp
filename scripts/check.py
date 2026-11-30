@@ -28,7 +28,7 @@ parser.add_argument("--jobs", type=int, default=0,
 parser.add_argument("--rerun-failed", action="store_true",
                     help="with --jobs: run only the jobs that failed or never started in the last parallel run")
 parser.add_argument("--heavy-jobs", type=int, default=None,
-                    help="with --jobs: at most this many compile-heavy test modules at once (default: half of --jobs)")
+                    help="with --jobs: at most this many compile-heavy test modules at once (default: a quarter of --jobs)")
 parser.add_argument("--keep-going", action="store_true", help="with --jobs: keep starting jobs after a failure")
 parser.add_argument("--python-timeout", type=python_timeout, default=600,
                     help="finite wall deadline for the complete Python suite in seconds (1..86400; default 600)")
