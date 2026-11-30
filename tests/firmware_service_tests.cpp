@@ -147,6 +147,7 @@ void vdc_routines() {
         const auto r=run(b,services,called(0xE084));
         require(ram(b,0x20F3)==0x88 && (b.vdc.reg[5]&0xFF)==0x88 && r.exit.cycles==42+2,"ex_irqon CR differs");
     }
+}
 // Host configuration survives checkpoint restore: services keep replacing.
 void restore_keeps_services() {
     auto bus=machine();auto& b=*bus;auto services=all();b.firmware=&services;
