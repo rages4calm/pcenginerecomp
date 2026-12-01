@@ -109,9 +109,9 @@ In a consumer `presentation`:
 
 ```python
 "cheats": [
-    {"name": "gold", "mode": "freeze", "address": 0x1F2D16, "bytes": [0x0F, 0x27]},
-    {"name": "hp", "mode": "freeze", "address": 0x1F2D18, "from": {"address": 0x1F2D1E, "size": 2}},
-    {"name": "ring", "mode": "once", "address": 0x1F2D23, "bytes": [0xFF]},
+    {"name": "gold", "mode": "freeze", "address": 0x1F0D16, "bytes": [0x0F, 0x27]},
+    {"name": "hp", "mode": "freeze", "address": 0x1F0D18, "from": {"address": 0x1F0D1E, "size": 2}},
+    {"name": "ring", "mode": "once", "address": 0x1F0D23, "bytes": [0xFF]},
 ]
 ```
 
@@ -119,7 +119,10 @@ The fields:
 
 - `mode`: `freeze` writes at every frame boundary; `once` writes at the first
   boundary after boot or a checkpoint restore.
-- `address`: a physical address.
+- `address`: a **physical** address, not a logical one. Work RAM is bank `$F8`,
+  so logical `$2000`–`$3FFF` (with MPR1 = `$F8`) is physical `$1F0000`–`$1F1FFF`,
+  and logical `$2D18` is `$1F0D18`. That is `$1F0000 + (logical - $2000)`, not
+  `$1F0000 + logical`.
 - `bytes`: 1–4 bytes, written in memory order.
 - `from`: in place of `bytes`, copies `size` bytes from another RAM address at
   each write. This is how "HP = max HP" works.
