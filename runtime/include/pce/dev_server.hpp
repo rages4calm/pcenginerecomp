@@ -33,6 +33,8 @@ struct DevSnapshot {
   std::function<void(const std::vector<std::uint8_t>&,
                      const std::vector<std::uint8_t>&)> write_cpu;
   std::function<std::string(const std::string&)> save_checkpoint, load_checkpoint;
+  // #148: queue a host action (quick_save, quick_load, screenshot) as its hotkey would.
+  std::function<std::string(const std::string&)> host_action;
   std::function<std::string()> branch_seed;
   std::function<std::string(const std::string&,const std::vector<std::uint8_t>&)> branch_batch;
   std::function<std::string(const std::string&)> branch_drop;

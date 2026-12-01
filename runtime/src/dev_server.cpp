@@ -527,6 +527,10 @@ struct DevServer::Impl {
         }
         // Synchronous bounded clone work does not count as idle socket time.
         idle=Clock::now();request_started=idle;
+      } else if (cmd == "hotkey") {
+        fields({"action"});
+        if(!snapshot.host_action) throw std::runtime_error("host actions require the host's opt-in");
+        result="\"hotkey\":"+snapshot.host_action(string("action","",true));
       } else if (cmd == "save_checkpoint" || cmd == "load_checkpoint") {
         fields({"name"});
         if (instruction_window.active() || ((!snapshot.local_paused && !paused) || (stepping && snapshot.frame < target_frame)))
