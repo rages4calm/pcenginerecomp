@@ -19,6 +19,7 @@ class QuickStateTests(unittest.TestCase):
             states = Path(tmp)/'states'; states.mkdir()
             client = self.start(tmp, '--quick-state-dir', str(states))
             client.write_memory(0x100100, b'\x11', b'\x00')
+            saved_frame = client.call('status')['frame']
             client.call('hotkey', action='quick_save')
             client.advance(2)  # Actions run between dispatch calls, before the frames.
             self.assertTrue((states/'quick.pcec').is_file())
@@ -26,6 +27,9 @@ class QuickStateTests(unittest.TestCase):
             client.write_memory(0x100100, b'\x22', b'\x11')
             client.call('hotkey', action='quick_load')
             client.advance(1)
+            # One frame past the saved one: the pending step counts from the restored
+            # frame, not toward the absolute target it had before the load.
+            self.assertEqual(client.call('status')['frame'], saved_frame + 1)
             self.assertEqual(client.read_memory(0x100100, 1), b'\x11')
             actions = client.call('status')['host']['host_actions']
             self.assertEqual((actions['quick_saves'], actions['quick_loads'], actions['pending'], actions['last_error']),

@@ -1596,6 +1596,7 @@ int main(int argc, char** argv) {
                 for(std::uint32_t i=0;i<2048;++i)card[i]=(*bus.bytes)[bus.backing_address((0xF7u<<13)+i)];
             }
             const auto remaining=deadline>s.ticks ? deadline-s.ticks:0;
+            const auto old_frame=bus.vdc.video.sequence();
             if(dev)dev->restore_input_masks(file.host.remote);
             bus=std::move(file.machine->bus);s=file.machine->cpu;
             if(!card.empty() && bus.cd.enabled)bus.load(0xF7u<<13,card.data(),card.size());
@@ -1604,6 +1605,7 @@ int main(int argc, char** argv) {
             next_poll=file.host.next_poll;
             deadline=remaining>std::numeric_limits<std::uint64_t>::max()-s.ticks ? std::numeric_limits<std::uint64_t>::max():s.ticks+remaining;
             cheats.restored();cheat_frame=bus.vdc.video.sequence();
+            if(dev)dev->restored(old_frame,bus.vdc.video.sequence());
 #ifdef PCE_DESKTOP
             last_presented=std::numeric_limits<std::uint64_t>::max();host.reset_pacing();host.block_held_input();
             ++presentation_epoch;

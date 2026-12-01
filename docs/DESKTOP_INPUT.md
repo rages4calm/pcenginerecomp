@@ -110,7 +110,11 @@ and the implementation is our own. The rules:
   nothing.
 - Triggers act as buttons with hysteresis: pressed past half travel, released
   below a quarter.
-- The gamepad must be one a player slot uses.
+- The gamepad must be one a player slot uses: `hotkeys.gamepad.index` must equal
+  the `gamepad.index` of some slot.
+
+Key names are SDL scancode names, such as `"Left Shift"`, `"Tab"` or `"F5"`.
+Abbreviations like `"LShift"` are refused.
 
 **Actions.**
 - `fast_forward` runs while held, at `--fast-forward-speed` times real time
@@ -134,6 +138,9 @@ developer checkpoint, and not across cheat sets.
   never damages the slot.
 - A load is performed between dispatch calls. Keys and buttons held through it
   reach the guest only after release.
+- A development `step_frames` pending across a load counts its remaining frames
+  from the restored frame. Status reports `step_target`, and `DevClient.advance`
+  follows it.
 - A run that quick-loads reports `qualification_evidence: false`.
 - Refused actions are reported in `host_actions.last_error` and are never fatal.
 - Quick state excludes input scripts, captures, traces, firmware verification,

@@ -393,6 +393,8 @@ struct DevServer::Impl {
             ",\"host\":" + (snapshot.status ? snapshot.status() : "{}");
         if(instruction_window.state!=DevInstructionWindow::State::idle)
           result+=",\"instruction_window\":"+instruction_window.json();
+        // A host restore can rebase a pending step (#148); report where it ends.
+        if(stepping) result+=",\"step_target\":"+std::to_string(target_frame);
       } else if (cmd == "set_input") {
         fields({"mask", "port"});
         const auto mask = integer("mask", 0, true), port = integer("port", 0);
@@ -844,6 +846,10 @@ const std::array<std::uint16_t, 5> &DevServer::input_masks() const {
 void DevServer::restore_input_masks(const std::array<std::uint16_t,5>& masks) {
   for(auto mask:masks) if(mask>4095) throw std::runtime_error("invalid checkpoint remote input");
   impl_->input=masks;
+}
+void DevServer::restored(std::uint64_t old_frame,std::uint64_t new_frame) {
+  auto& p=*impl_;
+  if(p.stepping) p.target_frame=new_frame+(p.target_frame>old_frame ? p.target_frame-old_frame:0);
 }
 bool DevServer::quit_requested() const { return impl_->quit; }
 } // namespace pce
