@@ -89,3 +89,44 @@ Rondo's shared layer/mask/underlay and tilemap interfaces are already included.
 Its game-specific wider world, camera rules and assets remain consumer work.
 Audited Python renderer-source graphs are still a separate gap: the supported
 renderer source integration remains CMake `PORT_RENDERER`.
+
+## Reference review, 2 December 2026
+
+Sources reviewed:
+- RondoRecomp at `640e4f4`. One commit since the 27 November pin, and it only
+  removes README links.
+- Geargrafx from `d3e264c` to `34b7c99`: 49 commits.
+- r043v/deepeel and r043v/m0boy over their last two weeks. They have no
+  license, so only their methods were taken.
+- The pce-devel organisation's repositories.
+
+What came of it:
+
+- **HuC hardware tests.** Five Boost-licensed test HuCARDs from pce-devel/huc
+  `0230c17` now build from source and run against Geargrafx 1.8.10. All 22
+  cases print identical measurements; see
+  [HuC hardware tests](HUC_HARDWARE_TESTS.md).
+- **Frame-length latch: tried and dropped.** Geargrafx latches the VCE frame
+  length when its VCE line counter wraps (`859b59dd`). Its VDC then reads that
+  latched length at its own end of line, so VDC timing picks up a change in the
+  current field. Our model applies the change at once, and it matches Geargrafx
+  on all 22 HuC cases. A literal latch at our shared wrap broke four of them
+  (DMA results 2 cycles off), so raster timing is unchanged.
+- **Display.** Geargrafx's monitor colour controls and pce-devel's TG16_Palette
+  led to `--shader-contrast/-gamma/-temperature` and a user-supplied
+  `--display-palette` ([presentation](DESKTOP_PRESENTATION.md)).
+- **CUE audio.** Geargrafx's CUE audio formats led to `FILE ... WAVE` support.
+  FLAC still needs a decoder dependency, so it is refused explicitly for now.
+- **First-divergence report.** deepeel's method for SNES replays led to
+  `pcerecomp.trace_divergence` and a PCEHawk Lua producer
+  ([TAS synchronization](TAS_SYNCHRONIZATION.md)).
+- **Wide sprite planes.** RondoRecomp's widescreen sprites led to the
+  `sample_port_sprites` port helper ([port layers](PORT_RENDER_LAYERS.md)).
+- **CD timing evidence.** PCECD_seek's game requirements and its audio-delay
+  measurement, plus mednafenPceDev's seek model, are recorded in
+  [CD timing](CD_TIMING.md).
+- **Not taken:**
+  - RondoRecomp's slowdown reduction changes guest behaviour, so it stays out.
+  - Map-write tracking would add VDC fields and change the runtime ABI.
+  - Smooth palette fades need palette-level frame data that the host does not
+    receive. Frames reach it as RGB.
