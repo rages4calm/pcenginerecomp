@@ -137,7 +137,7 @@ class PortRendererSettingsTests(unittest.TestCase):
                      files=['art'])
         art = self.root/'art.pack';art.write_bytes(b'x')
         args = project._presentation_args(dict(desktop=True), dict(port_view='16:9'), renderer=entry)
-        menu = ['--port-menu', 'hd|Game|hd|||live|0|1;strength|Game|strength|||live|-5|100']
+        menu = ['--port-menu', 'hd|Game|hd|||live|0|1|1;strength|Game|strength|||live|-5|100|1']
         self.assertEqual(args, ['--port-view', '16:9', '--port-setting', 'hd=0', '--port-setting', 'strength=40', *menu])
         args = project._presentation_args(dict(desktop=True), dict(port_view='auto', port_settings=dict(strength=-5, hd=1),
                                                                    port_files=dict(art=str(art))), renderer=entry)
@@ -170,10 +170,14 @@ class PortRendererSettingsTests(unittest.TestCase):
             exp_boost=dict(min=1, max=16, default=1, label='EXP boost', section='Game', apply='next_launch')))
         declared, _ = declaration(entry)
         self.assertEqual(menu_argument(declared),
-                         'hd|Display|HD%20frame%20%26%20HUD|Off,On|4x%20frame%3B%20100%25%20art%20%7C%20crisp|live|0|1;'
-                         'exp_boost|Game|EXP%20boost|||next|1|16')
+                         'hd|Display|HD%20frame%20%26%20HUD|Off,On|4x%20frame%3B%20100%25%20art%20%7C%20crisp|live|0|1|1;'
+                         'exp_boost|Game|EXP%20boost|||next|1|16|1')
+        stepped, _ = declaration(dict(settings=dict(dedither=dict(min=0, max=100, default=0, step=25,
+                                                                   choices=['Off', '25%', '50%', '75%', 'Full']))))
+        self.assertTrue(menu_argument(stepped).endswith('|live|0|100|25'))
         for bad in (dict(choices=['Off']), dict(choices='Off,On'), dict(label=''), dict(label='x' * 49),
-                    dict(apply='later'), dict(help='line' + chr(10) + 'break'), dict(section=3)):
+                    dict(apply='later'), dict(help='line' + chr(10) + 'break'), dict(section=3),
+                    dict(step=0), dict(step=2), dict(step=True)):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 declaration(dict(settings=dict(hd=dict(min=0, max=1, default=0, **bad))))
 

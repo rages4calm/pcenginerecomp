@@ -22,14 +22,14 @@ struct DesktopMenuItem {
     Kind kind=Kind::setting;
     std::string id;        // Setting name ("hd", "host.port_view", ...) or action ("resume", "quit", ...)
     std::string section, label, help;
-    std::vector<std::string> choices;  // One label per value from min to max; empty: the number itself
-    std::int64_t min=0, max=0, value=0;
+    std::vector<std::string> choices;  // One label per reachable value (min, min+step, ... max); empty: the number
+    std::int64_t min=0, max=0, value=0, step=1;
     std::int64_t opened=0;  // Value when the menu was opened (changed_since_open)
     bool next_launch=false; // Saved for the next launch; does not change this session
     bool changed_since_open=false;
     std::string value_text() const {
         if(kind==Kind::action)return {};
-        const auto index=value-min;
+        const auto index=(value-min)/step;
         if(index>=0 && static_cast<std::size_t>(index)<choices.size())return choices[static_cast<std::size_t>(index)];
         return std::to_string(value);
     }
@@ -86,9 +86,9 @@ public:
             }
             // Confirm cycles forward (wrapping), left/right step and stop at the ends.
             auto value=item.value;
-            if(key==DesktopMenuKey::left)value=std::max(item.min,value-1);
-            else if(key==DesktopMenuKey::right)value=std::min(item.max,value+1);
-            else value=value<item.max ? value+1:item.min;
+            if(key==DesktopMenuKey::left)value=value-item.step<item.min ? item.min:value-item.step;
+            else if(key==DesktopMenuKey::right)value=value>item.max-item.step ? item.max:value+item.step;
+            else value=value>item.max-item.step ? item.min:value+item.step;
             if(value!=item.value) {
                 item.value=value;item.changed_since_open=item.value!=item.opened;
                 result.change=Change{selected,value};
@@ -106,7 +106,7 @@ public:
 
 // --port-menu: the launcher's declaration of the port's settings for the
 // menu. Items are separated by ';' and fields by '|', each field
-// percent-encoded: name|section|label|choice,choice,...|help|live or next|min|max.
+// percent-encoded: name|section|label|choice,choice,...|help|live or next|min|max|step.
 inline std::string desktop_menu_decode(std::string_view text) {
     std::string out;
     for(std::size_t i=0;i<text.size();++i) {
@@ -131,7 +131,7 @@ inline std::vector<DesktopMenuItem> parse_port_menu(std::string_view argument, c
     if(argument.empty())return items;
     for(const auto entry:desktop_menu_split(argument,';')) {
         const auto fields=desktop_menu_split(entry,'|');
-        if(fields.size()!=8)throw Fault("--port-menu item requires 8 fields");
+        if(fields.size()!=9)throw Fault("--port-menu item requires 9 fields");
         DesktopMenuItem item;
         item.id=desktop_menu_decode(fields[0]);
         if(!PortSettings::valid_name(item.id))throw Fault("--port-menu item has an invalid name");
@@ -148,10 +148,11 @@ inline std::vector<DesktopMenuItem> parse_port_menu(std::string_view argument, c
             if(parsed.ec!=std::errc{} || parsed.ptr!=digits.data()+digits.size())throw Fault("--port-menu bound requires an integer");
             return value;
         };
-        item.min=number(fields[6]);item.max=number(fields[7]);
+        item.min=number(fields[6]);item.max=number(fields[7]);item.step=number(fields[8]);
         if(item.min>item.max)throw Fault("--port-menu bounds are reversed");
-        if(!item.choices.empty() && item.choices.size()!=static_cast<std::uint64_t>(item.max-item.min)+1)
-            throw Fault("--port-menu choices require one label per value");
+        if(item.step<1 || (item.max-item.min)%item.step)throw Fault("--port-menu step must divide max - min");
+        if(!item.choices.empty() && item.choices.size()!=static_cast<std::uint64_t>((item.max-item.min)/item.step)+1)
+            throw Fault("--port-menu choices require one label per reachable value");
         const auto found=settings.values.find(item.id);
         if(found==settings.values.end())throw Fault("--port-menu item "+item.id+" has no --port-setting value");
         item.value=std::clamp(found->second,item.min,item.max);

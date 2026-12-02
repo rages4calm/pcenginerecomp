@@ -310,7 +310,8 @@ max = 1
 default = 1
 label = "HD frame & HUD"      # up to 48 characters; default: the name
 section = "Display"           # up to 32; sections appear in declaration order
-choices = ["Off", "On"]       # one label (up to 24) per value, min to max
+choices = ["Off", "On"]       # one label (up to 24) per reachable value
+step = 1                      # left/right and confirm move by this; must divide max - min
 help = "4x frame and status bar art"   # up to 160
 apply = "live"                # or "next_launch"
 ```

@@ -251,13 +251,14 @@ unsigned test_menu() {
     unsigned checks=0;
     PortSettings settings;settings.add_setting("hd=1");settings.add_setting("boost=3");
     // name|section|label|choices|help|apply|min|max, percent-encoded fields.
-    auto items=parse_port_menu("hd|Display|HD%20frame%20%26%20HUD|Off,On|A%7Cpipe%3Bsemi|live|0|1;"
-                               "boost|Game|EXP%20boost|||next|1|16",settings);
+    auto items=parse_port_menu("hd|Display|HD%20frame%20%26%20HUD|Off,On|A%7Cpipe%3Bsemi|live|0|1|1;"
+                               "boost|Game|EXP%20boost|||next|1|16|1",settings);
     require(items.size()==2 && items[0].label=="HD frame & HUD" && items[0].help=="A|pipe;semi" && items[0].value==1 &&
             items[0].value_text()=="On" && !items[0].next_launch && items[1].next_launch && items[1].value==3 &&
             items[1].value_text()=="3" && items[1].section=="Game","port menu parse differs");++checks;
-    for(const char* bad:{"hd|Display|x|Off|h|live|0|1","hd|D|x||h|now|0|1","hd|D|x||h|live|1|0","hd|D|x||h|live|0",
-                         "hd|D|x%2||h|live|0|1","Hd|D|x||h|live|0|1","missing|D|x||h|live|0|1","hd|D|x||h|live|0|z"}) {
+    for(const char* bad:{"hd|Display|x|Off|h|live|0|1|1","hd|D|x||h|now|0|1|1","hd|D|x||h|live|1|0|1","hd|D|x||h|live|0|1",
+                         "hd|D|x%2||h|live|0|1|1","Hd|D|x||h|live|0|1|1","missing|D|x||h|live|0|1|1","hd|D|x||h|live|0|z|1",
+                         "hd|D|x||h|live|0|1|0","hd|D|x||h|live|0|1|2"}) {
         bool refused=false;
         try{(void)parse_port_menu(bad,settings);}catch(const Fault&){refused=true;}
         require(refused,(std::string("accepted bad --port-menu ")+bad).c_str());
@@ -283,6 +284,19 @@ unsigned test_menu() {
     menu.press(DesktopMenuKey::down);
     require(menu.selected==0 && menu.press(DesktopMenuKey::back).close,"down did not wrap or back did not close");
     // Reopening records the values afresh.
+    // Step (#172 follow-up): 0/25/50/75/100, with one label per reachable value.
+    PortSettings dither;dither.add_setting("dedither=50");
+    auto stepped=parse_port_menu("dedither|D|Dedither|Off,25%25,50%25,75%25,Full||live|0|100|25",dither);
+    DesktopMenu steps;steps.items=stepped;steps.show();
+    require(steps.items[0].value_text()=="50%",(std::string("step label differs: ")+steps.items[0].value_text()).c_str());
+    steps.press(DesktopMenuKey::right);steps.press(DesktopMenuKey::right);
+    require(steps.items[0].value==100 && steps.items[0].value_text()=="Full","right did not move by the step");
+    steps.press(DesktopMenuKey::right);steps.press(DesktopMenuKey::confirm);
+    require(steps.items[0].value==0,"confirm past the maximum did not wrap to the minimum");
+    steps.press(DesktopMenuKey::left);
+    require(steps.items[0].value==0,"left below the minimum moved");
+    {bool refused=false;try{(void)parse_port_menu("dedither|D|x|a,b||live|0|100|25",dither);}catch(const Fault&){refused=true;}
+     require(refused,"accepted choices that do not match the step");}
     menu.items[1].value=5;menu.show();
     require(menu.items[1].opened==5 && !menu.items[1].changed_since_open && menu.find("boost")==&menu.items[1] &&
             !menu.find("nothing"),"reopening differs");++checks;

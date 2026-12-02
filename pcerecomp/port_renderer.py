@@ -25,7 +25,7 @@ HEADER_SUFFIXES = ('.h', '.hpp', '.hh', '.hxx', '.inc')
 PORTABLE = re.compile('[A-Za-z0-9_][A-Za-z0-9_.-]*')
 VIEWS = ('guest', '4:3', '16:9', '21:9', 'auto')
 SETTING_NAME = re.compile('[a-z][a-z0-9_]{0,31}')
-MENU_FIELDS = ('label', 'section', 'choices', 'help', 'apply')
+MENU_FIELDS = ('label', 'section', 'choices', 'help', 'apply', 'step')
 MAX_SETTINGS = 32
 MAX_FILES = 16
 
@@ -57,11 +57,17 @@ def declaration(entry):
                 if type(item[key]) is not str or not item[key] or len(item[key]) > limit or not item[key].isprintable():
                     raise ValueError(f'Port renderer setting {name} {key} requires printable text of 1-{limit} characters')
                 declared[name][key] = item[key]
+        step = 1
+        if 'step' in item:
+            step = item['step']
+            if type(step) is not int or step < 1 or step > high - low or (high - low) % step:
+                raise ValueError(f'Port renderer setting {name} step must divide max - min')
+            declared[name]['step'] = step
         if 'choices' in item:
             choices = item['choices']
-            if (type(choices) is not list or len(choices) != high - low + 1 or
+            if (type(choices) is not list or len(choices) != (high - low) // step + 1 or
                     any(type(c) is not str or not c or len(c) > 24 or not c.isprintable() for c in choices)):
-                raise ValueError(f'Port renderer setting {name} choices require one label (1-24 characters) per value')
+                raise ValueError(f'Port renderer setting {name} choices require one label (1-24 characters) per reachable value')
             declared[name]['choices'] = list(choices)
         if 'apply' in item:
             if item['apply'] not in ('live', 'next_launch'):
@@ -81,7 +87,7 @@ def menu_argument(declared):
     """--port-menu: the declared settings, in declaration order, for the in-game menu (#172).
 
     Items are separated by ';' and fields by '|', each field percent-encoded:
-    name|section|label|choice,choice|help|live or next|min|max.
+    name|section|label|choice,choice|help|live or next|min|max|step.
     """
     from urllib.parse import quote
     field = lambda text: quote(str(text), safe='')
@@ -90,7 +96,8 @@ def menu_argument(declared):
         choices = ','.join(field(c) for c in item.get('choices', ()))
         apply = 'next' if item.get('apply') == 'next_launch' else 'live'
         items.append('|'.join((field(name), field(item.get('section', 'Game')), field(item.get('label', name)), choices,
-                               field(item.get('help', '')), apply, field(item['min']), field(item['max']))))
+                               field(item.get('help', '')), apply, field(item['min']), field(item['max']),
+                               field(item.get('step', 1)))))
     return ';'.join(items)
 
 
