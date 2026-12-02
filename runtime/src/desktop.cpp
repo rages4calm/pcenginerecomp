@@ -298,7 +298,10 @@ struct DesktopHost::Impl {
         effect_stamp->height=static_cast<unsigned>(output_height);
         const auto result=effects.apply(*effect_source,*effect_stamp,effect_settings);
         effect_stats(effect_has_timing ? &*effect_stamp:nullptr,&result.admission);
-        upload(result.frame);
+        if(result.frame.pixel_scale==effect_source->pixel_scale)upload(result.frame);
+        else {  // The effect output is a new image: keep the source's scale for the shader (#176).
+            auto scaled=result.frame;scaled.pixel_scale=effect_source->pixel_scale;upload(scaled);
+        }
     }
     void image(const VideoFrame& frame,const PresentationStamp* stamp) {
         const auto pixels=std::uint64_t(frame.width)*frame.height;
