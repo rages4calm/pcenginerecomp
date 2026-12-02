@@ -155,8 +155,9 @@ interpreter. Both are opt-in. Neither pauses play or changes the guest.
 - **`--residual-log PATH`.** The host records executed identities. It writes
   the ones that ran in the interpreter as a `pce-code-capture-2` file, about
   every 30 seconds and at exit. Native hits are omitted (written as 0), and
-  `retired_instructions` is the interpreted total, so the file validates and
-  composes like any extended capture. Each write replaces the previous file
+  `retired_instructions` is the interpreted total, so the file validates like
+  any extended capture. Compose it with `compose-history --history-version 2`
+  (or 3), as extended captures require. Each write replaces the previous file
   only once it is complete, so a crash or forced kill keeps at most 30 seconds'
   less. It can run beside `--code-capture`, which still writes its full file at
   exit.
