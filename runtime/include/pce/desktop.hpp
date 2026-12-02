@@ -97,6 +97,22 @@ public:
     // Writes the presented frame as a new PNG file (never replaces one).
     void save_screenshot(const std::string& new_path);
     std::vector<DesktopHotkey> take_hotkeys();
+    // In-game menu (#172). While menu mode is on, keyboard and gamepad input
+    // become navigation keys (arrows/d-pad, Enter/Space/A confirm, Escape/
+    // Backspace/B/Start back) and nothing reaches the guest; Escape no longer
+    // quits. Turning it off blocks keys and buttons still held until released.
+    void set_menu_mode(bool on);
+    bool menu_mode() const;
+    std::vector<DesktopMenuKey> take_menu_keys();
+    // Show a finished menu image (drawn by the port), or the host's own overlay
+    // over `background`. Neither counts as a guest-frame present.
+    void present_menu_image(const VideoFrame& image);
+    struct MenuOverlayRow { std::string section, label, value, help; bool selected=false, next_launch=false, action=false, changed=false; };
+    void present_menu_overlay(const VideoFrame& background, const std::string& title,
+                              const std::vector<MenuOverlayRow>& rows, std::uint64_t refresh);
+    // Fullscreen on or off at once, without the confirmation prompt (the menu
+    // is the confirmation).
+    void set_fullscreen(bool on);
     // After a quick load: keys and buttons still held reach the guest only
     // after release (a held key is re-read only from its next press).
     void block_held_input();

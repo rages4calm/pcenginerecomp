@@ -137,11 +137,12 @@ class PortRendererSettingsTests(unittest.TestCase):
                      files=['art'])
         art = self.root/'art.pack';art.write_bytes(b'x')
         args = project._presentation_args(dict(desktop=True), dict(port_view='16:9'), renderer=entry)
-        self.assertEqual(args, ['--port-view', '16:9', '--port-setting', 'hd=0', '--port-setting', 'strength=40'])
+        menu = ['--port-menu', 'hd|Game|hd|||live|0|1|1;strength|Game|strength|||live|-5|100|1']
+        self.assertEqual(args, ['--port-view', '16:9', '--port-setting', 'hd=0', '--port-setting', 'strength=40', *menu])
         args = project._presentation_args(dict(desktop=True), dict(port_view='auto', port_settings=dict(strength=-5, hd=1),
                                                                    port_files=dict(art=str(art))), renderer=entry)
         self.assertEqual(args, ['--port-view', 'auto', '--port-setting', 'hd=1', '--port-setting', 'strength=-5',
-                                '--port-file', f'art={art.resolve()}'])
+                                *menu, '--port-file', f'art={art.resolve()}'])
         # A renderer without declarations still launches, and guest view passes nothing.
         self.assertEqual(project._presentation_args(dict(desktop=True), dict(port_view='4:3'), renderer=True), ['--port-view', '4:3'])
         self.assertEqual(project._presentation_args(dict(desktop=True), dict(port_view='guest'), renderer=entry), ['--port-view', 'guest'])
@@ -159,6 +160,34 @@ class PortRendererSettingsTests(unittest.TestCase):
                 project._presentation_args(dict(desktop=True), options, renderer=renderer)
         with self.assertRaises(ValueError):
             project._presentation_args(dict(desktop=False), dict(vsync=True), renderer=False)
+
+    def test_menu_fields(self):
+        """#172: optional menu fields travel to --port-menu, percent-encoded, in declaration order."""
+        from pcerecomp.port_renderer import declaration, menu_argument
+        entry = dict(settings=dict(
+            hd=dict(min=0, max=1, default=1, label='HD frame & HUD', section='Display', choices=['Off', 'On'],
+                    help='4x frame; 100% art | crisp'),
+            exp_boost=dict(min=1, max=16, default=1, label='EXP boost', section='Game', apply='next_launch')))
+        declared, _ = declaration(entry)
+        self.assertEqual(menu_argument(declared),
+                         'hd|Display|HD%20frame%20%26%20HUD|Off,On|4x%20frame%3B%20100%25%20art%20%7C%20crisp|live|0|1|1;'
+                         'exp_boost|Game|EXP%20boost|||next|1|16|1')
+        stepped, _ = declaration(dict(settings=dict(dedither=dict(min=0, max=100, default=0, step=25,
+                                                                   choices=['Off', '25%', '50%', '75%', 'Full']))))
+        self.assertTrue(menu_argument(stepped).endswith('|live|0|100|25'))
+        for bad in (dict(choices=['Off']), dict(choices='Off,On'), dict(label=''), dict(label='x' * 49),
+                    dict(apply='later'), dict(help='line' + chr(10) + 'break'), dict(section=3),
+                    dict(step=0), dict(step=2), dict(step=True)):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                declaration(dict(settings=dict(hd=dict(min=0, max=1, default=0, **bad))))
+
+    def test_menu_settings_path(self):
+        target = self.root/'menu.json'
+        self.assertEqual(project._presentation_args(dict(desktop=True), dict(menu_settings=str(target)), renderer=False),
+                         ['--menu-settings', str(target.resolve())])
+        for bad in ('', str(self.root/'missing'/'menu.json'), str(self.root)):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                project._presentation_args(dict(desktop=True), dict(menu_settings=bad), renderer=False)
 
     def test_launch_refusals(self):
         entry = dict(source={}, settings=dict(hd=dict(min=0, max=1, default=0)), files=['art'])

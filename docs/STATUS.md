@@ -1,5 +1,20 @@
 # Current status — 1 December 2026
 
+## In-game settings menu (#172)
+
+A `menu` hotkey opens a settings menu during play: the guest and audio pause,
+input drives the menu, declared renderer settings change live or for the next
+launch, the host adds Widescreen, Fullscreen, Shader and System actions, and
+every change is saved for the launcher (`--menu-settings`). Ports can draw it
+themselves; otherwise the host draws a plain overlay (SDL debug text). See
+[PORT_RENDER_LAYERS.md](PORT_RENDER_LAYERS.md#in-game-menu). Test scope: the
+menu model and `--port-menu` parsing (desktop suite), declaration and launch
+keys (Python), and a live run of the widescreen example driven through the dev
+`hotkey` command: the guest stayed at frame 32 while open, a live change
+redrew the image, a next-launch change was saved but not applied, and the
+overlay was captured for review. Not covered by CI: a real keyboard or gamepad
+driving the menu.
+
 ## VSync and display-paced presents (#154)
 
 `--vsync on` gives tear-free guest-rate presents. `--present-rate display`

@@ -8,6 +8,7 @@
 #endif
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -98,6 +99,8 @@ struct DesktopHost::Impl {
     std::array<bool,SDL_SCANCODE_COUNT> confirmation_keys{};
     // Hotkeys (#148).
     std::vector<DesktopHotkey> hotkey_events;
+    bool menu_mode=false;
+    std::vector<DesktopMenuKey> menu_keys;
     bool ff_key=false,ff_pad=false,modifier_down=false,combo_used=false;
     std::array<bool,34> control_down{};
     std::array<std::uint32_t,5> blocked_buttons{};  // Held through a load: masked until released.
@@ -301,6 +304,63 @@ struct DesktopHost::Impl {
             effect_stats(stamp);upload(frame);
         }
     }
+    struct MenuOverlay { std::string title; std::vector<DesktopHost::MenuOverlayRow> rows; std::uint64_t refresh=0; };
+    std::optional<MenuOverlay> menu_overlay;  // #172: the host's menu, drawn over the image
+    void draw_menu_overlay() {
+        auto& p=*this;
+        const auto& title=menu_overlay->title;const auto& rows=menu_overlay->rows;const auto refresh=menu_overlay->refresh;
+    // Draw in output pixels: logical presentation off, integer text scale.
+    int output_w=0,output_h=0;
+    checked(SDL_GetRenderOutputSize(p.renderer,&output_w,&output_h),"query menu output size");
+    checked(SDL_SetRenderLogicalPresentation(p.renderer,0,0,SDL_LOGICAL_PRESENTATION_DISABLED),"menu presentation");
+    // Layout in 8 px text cells (scaled): 48 columns, rows of 1.5 cells.
+    constexpr int columns=48;
+    const int lines=static_cast<int>(rows.size())+8;
+    const int scale=std::max(1,std::min(output_w/((columns+4)*8),output_h/((lines*3/2+4)*8)));
+    const float cell=8.0f*scale,row=cell*1.5f;
+    const float panel_w=(columns+4)*cell,panel_h=(lines*1.5f+2)*cell;
+    const float x0=(output_w-panel_w)/2,y0=(output_h-panel_h)/2;
+    checked(SDL_SetRenderDrawBlendMode(p.renderer,SDL_BLENDMODE_BLEND),"menu blend");
+    const SDL_FRect scrim{0,0,static_cast<float>(output_w),static_cast<float>(output_h)};
+    SDL_SetRenderDrawColor(p.renderer,0,0,0,140);SDL_RenderFillRect(p.renderer,&scrim);       // 55% black
+    const SDL_FRect panel{x0,y0,panel_w,panel_h};
+    SDL_SetRenderDrawColor(p.renderer,0x0F,0x17,0x2A,235);SDL_RenderFillRect(p.renderer,&panel);  // slate
+    SDL_SetRenderDrawColor(p.renderer,0x94,0xA3,0xB8,255);SDL_RenderRect(p.renderer,&panel);
+    const auto text=[&](float x,float y,std::uint8_t r,std::uint8_t g,std::uint8_t b,const std::string& s) {
+        SDL_SetRenderScale(p.renderer,static_cast<float>(scale),static_cast<float>(scale));
+        SDL_SetRenderDrawColor(p.renderer,r,g,b,255);
+        SDL_RenderDebugText(p.renderer,x/scale,y/scale,s.c_str());
+        SDL_SetRenderScale(p.renderer,1,1);
+    };
+    float y=y0+cell;
+    text(x0+2*cell,y,255,255,255,title);y+=row*1.5f;
+    std::string section;const std::string* help=nullptr;
+    for(const auto& item:rows) {
+        if(item.section!=section) {
+            section=item.section;
+            y+=row*0.25f;
+            std::string upper=section;for(auto& c:upper)c=static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+            text(x0+2*cell,y,0x94,0xA3,0xB8,upper);y+=row;
+        }
+        if(item.selected) {
+            const SDL_FRect bar{x0+cell,y-cell*0.25f,panel_w-2*cell,row};
+            SDL_SetRenderDrawColor(p.renderer,0xDC,0x26,0x26,255);SDL_RenderFillRect(p.renderer,&bar);
+            if(!item.help.empty())help=&item.help;
+        }
+        const bool blink=item.selected && (refresh/30)%2==0;
+        text(x0+2*cell,y,255,255,255,(item.selected ? (blink ? "> ":"  "):"  ")+item.label);
+        if(!item.action) {
+            std::string value=item.selected ? "< "+item.value+" >":item.value;
+            if(item.next_launch && item.changed)value+=" (next launch)";
+            const float vx=x0+panel_w-2*cell-static_cast<float>(value.size())*cell;
+            text(vx,y,255,255,255,value);
+        }
+        y+=row;
+    }
+    y+=row*0.5f;
+    if(help)text(x0+2*cell,y,0x94,0xA3,0xB8,help->substr(0,columns));
+    text(x0+2*cell,y0+panel_h-cell*1.75f,0x94,0xA3,0xB8,"Arrows: choose   Enter: select   Esc: back");
+    }
     void draw() {
         // Resize/expose/readback never clocks an effect. A geometry change
         // rebuilds it from the retained source and resets temporal admission.
@@ -332,6 +392,7 @@ struct DesktopHost::Impl {
 #if SDL_VERSION_ATLEAST(3,4,0)
         if(shader_state)checked(SDL_SetGPURenderState(renderer,nullptr),"unbind display shader");
 #endif
+        if(menu_overlay)draw_menu_overlay();
     }
     void create_renderer(DisplayShader selected) {
         effect=selected;
@@ -486,6 +547,22 @@ bool DesktopHost::poll() {
             for(unsigned slot=0;slot<p.gamepads.size();++slot) {
                 if(!p.gamepads[slot] || event.gbutton.which!=SDL_GetGamepadID(p.gamepads[slot]))continue;
                 ++p.stats.gamepad_events;
+                if(p.menu_mode) {
+                    if(event.type!=SDL_EVENT_GAMEPAD_BUTTON_DOWN || !p.focused)continue;
+                    // The menu combination itself is a hotkey (handled by the combo poll).
+                    if(static_cast<int>(slot)==p.hotkey_slot && (static_cast<int>(event.gbutton.button)==p.input.hotkeys.modifier ||
+                       (event.gbutton.button<p.input.hotkeys.gamepad.size() && p.input.hotkeys.gamepad[event.gbutton.button]!=DesktopHotkey::none)))continue;
+                    switch(event.gbutton.button) {
+                    case SDL_GAMEPAD_BUTTON_DPAD_UP:p.menu_keys.push_back(DesktopMenuKey::up);break;
+                    case SDL_GAMEPAD_BUTTON_DPAD_DOWN:p.menu_keys.push_back(DesktopMenuKey::down);break;
+                    case SDL_GAMEPAD_BUTTON_DPAD_LEFT:p.menu_keys.push_back(DesktopMenuKey::left);break;
+                    case SDL_GAMEPAD_BUTTON_DPAD_RIGHT:p.menu_keys.push_back(DesktopMenuKey::right);break;
+                    case SDL_GAMEPAD_BUTTON_SOUTH:p.menu_keys.push_back(DesktopMenuKey::confirm);break;
+                    case SDL_GAMEPAD_BUTTON_EAST:case SDL_GAMEPAD_BUTTON_START:p.menu_keys.push_back(DesktopMenuKey::back);break;
+                    default:break;
+                    }
+                    continue;
+                }
                 if(event.type==SDL_EVENT_GAMEPAD_BUTTON_DOWN && p.focused && !p.paused &&
                    event.gbutton.button<SDL_GAMEPAD_BUTTON_COUNT && !p.withheld_at_press(slot,event.gbutton.button))
                     p.pulse(p.gamepad_pending[slot],p.input.slots[slot].gamepad_buttons[event.gbutton.button]);
@@ -528,6 +605,23 @@ bool DesktopHost::poll() {
                 else if(event.key.down && !event.key.repeat)p.hotkey_events.push_back(action);
                 continue;
             }
+            if(p.menu_mode) {
+                if(!event.key.down)continue;
+                switch(key) {
+                case SDL_SCANCODE_UP:p.menu_keys.push_back(DesktopMenuKey::up);break;
+                case SDL_SCANCODE_DOWN:p.menu_keys.push_back(DesktopMenuKey::down);break;
+                case SDL_SCANCODE_LEFT:p.menu_keys.push_back(DesktopMenuKey::left);break;
+                case SDL_SCANCODE_RIGHT:p.menu_keys.push_back(DesktopMenuKey::right);break;
+                case SDL_SCANCODE_RETURN:case SDL_SCANCODE_KP_ENTER:case SDL_SCANCODE_SPACE:
+                    if(!event.key.repeat)p.menu_keys.push_back(DesktopMenuKey::confirm);
+                    break;
+                case SDL_SCANCODE_ESCAPE:case SDL_SCANCODE_BACKSPACE:
+                    if(!event.key.repeat)p.menu_keys.push_back(DesktopMenuKey::back);
+                    break;
+                default:break;
+                }
+                continue;
+            }
             if(key>=0 && key<SDL_SCANCODE_COUNT)p.keys[static_cast<unsigned>(key)]=event.key.down;
             if(event.key.down && !event.key.repeat) {
                 std::uint16_t mask=0;
@@ -552,7 +646,7 @@ bool DesktopHost::poll() {
     }
     p.poll_hotkey_pad();
     p.pressed.fill(0);
-    if(p.focused && !p.paused) {
+    if(p.focused && !p.paused && !p.menu_mode) {
         for(unsigned slot=0;slot<p.input.slots.size();++slot) {
             for(unsigned n=0;n<p.keys.size();++n)if(p.keys[n])p.pressed[slot]|=p.key_mask(slot,static_cast<SDL_Scancode>(n));
             p.pressed[slot]|=p.gamepad_mask(slot);
@@ -586,6 +680,36 @@ void DesktopHost::block_held_input() {
         if(!pad)continue;
         for(unsigned n=0;n<32;++n)if(SDL_GetGamepadButton(pad,static_cast<SDL_GamepadButton>(n)))p.blocked_buttons[slot]|=1u<<n;
     }
+}
+void DesktopHost::set_menu_mode(bool on) {
+    auto& p=*impl_;
+    if(on==p.menu_mode)return;
+    p.menu_mode=on;p.menu_keys.clear();p.ff_key=false;p.ff_pad=false;p.menu_overlay.reset();
+    p.keys.fill(false);p.pressed.fill(0);p.clear_pending();
+    if(!on)block_held_input();
+}
+bool DesktopHost::menu_mode() const {return impl_->menu_mode;}
+std::vector<DesktopMenuKey> DesktopHost::take_menu_keys() {
+    std::vector<DesktopMenuKey> keys;keys.swap(impl_->menu_keys);return keys;
+}
+void DesktopHost::present_menu_image(const VideoFrame& image) {
+    auto& p=*impl_;
+    p.menu_overlay.reset();
+    p.image(image,nullptr);p.draw();
+    checked(SDL_RenderPresent(p.renderer),"present menu");
+}
+void DesktopHost::present_menu_overlay(const VideoFrame& background,const std::string& title,
+                                       const std::vector<MenuOverlayRow>& rows,std::uint64_t refresh) {
+    auto& p=*impl_;
+    // Part of every draw while set, so resizes, exposes and captures keep it.
+    p.menu_overlay=Impl::MenuOverlay{title,rows,refresh};
+    p.image(background,nullptr);p.draw();
+    checked(SDL_RenderPresent(p.renderer),"present menu overlay");
+}
+void DesktopHost::set_fullscreen(bool on) {
+    auto& p=*impl_;
+    checked(SDL_SetWindowFullscreen(p.window,on),"set fullscreen");
+    SDL_SyncWindow(p.window);
 }
 std::uint16_t DesktopHost::buttons(unsigned slot) const {
     const auto& p=*impl_;

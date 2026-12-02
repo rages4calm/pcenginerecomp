@@ -96,7 +96,7 @@ Hotkeys are opt-in. A profile declares them in an optional `hotkeys` object:
 
 **Keyboard.** Hotkey keys share one namespace with guest keys, so a key is
 either a hotkey or a guest binding, never both. Escape, Space and F11 stay
-reserved.
+reserved, except that `menu` may use Escape (the menu then offers Quit).
 
 **Gamepad.** A gamepad hotkey is a combination: hold the modifier, then press
 the action's button or trigger. This follows RondoRecomp's controller model,
@@ -121,6 +121,12 @@ Abbreviations like `"LShift"` are refused.
   (2–16, default 4). Audio is muted and its queue cleared, then resumes in step.
 - `quick_save` and `quick_load` use one slot in `--quick-state-dir`.
 - `screenshot` writes a new PNG of the presented frame to `--screenshot-dir`.
+- `menu` opens and closes the in-game settings menu (#172). While it is open the
+  guest and audio pause with no catch-up afterwards, and all input drives the
+  menu: arrows or the d-pad choose, left/right change a value, Enter, Space or
+  A confirm, and Escape, Backspace, B or Start go back. Keys and buttons still
+  held when it closes reach the guest only after release. See
+  [the in-game menu](PORT_RENDER_LAYERS.md#in-game-menu).
 
 Declaring `quick_save` or `quick_load` without a quick-state directory, or
 `screenshot` without a screenshot directory, is refused at start-up. In a
@@ -147,6 +153,9 @@ developer checkpoint, and not across cheat sets.
   the reference tier and offline diagnostics.
 
 The development command `{"cmd":"hotkey","action":"quick_save"}` (or
-`quick_load`, `screenshot`) queues the same action as its key. Status shows
+`quick_load`, `screenshot`) queues the same action as its key. `menu` opens or
+closes the menu, and `menu_up`, `menu_down`, `menu_left`, `menu_right`,
+`menu_confirm` and `menu_back` press its keys (they reply with `menu_open` and
+`selected`); status shows `host.desktop.menu`. Status shows
 `host_actions` counts.
 
