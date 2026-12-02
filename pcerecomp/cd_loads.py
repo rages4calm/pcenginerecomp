@@ -34,7 +34,7 @@ COORDINATE = 'disc-lba-mode1-2048-v1'
 POLICY = 'explicit-contiguous-byte-copy-v1'
 ANALYSIS_POLICY = 'bounded-ram-cd-candidates-v1'
 FAR_CALL_POLICY = 'bounded-ram-cd-stack-values-v1'
-from .ram_cd_analysis import STATE_JOIN
+from .ram_cd_analysis import STATE_JOIN, VDC_IMMEDIATE_STORES
 VECTOR_POLICY = 'bounded-ram-cd-vectors-v1'
 MAP_NAME = 'cd-load-map.json'
 MAX_GROUPS = 256
@@ -317,11 +317,11 @@ def evidence_from_history(history):
 
 
 def _analysis_options(analysis_policy, call_depth_limit, data_ranges, instruction_limit, context_limit, vector_ranges=None, thunks=None, evidence=None, jump_tables=None,
-                      firmware_returns=None, state_join=None):
+                      firmware_returns=None, state_join=None, vdc_stores=None):
     integer(instruction_limit, 100000, 'CD analysis instruction limit', 1)
     integer(context_limit, 4096, 'CD analysis context limit', 1)
     if analysis_policy is None:
-        if call_depth_limit is not None or data_ranges is not None or vector_ranges is not None or thunks is not None or evidence is not None or jump_tables is not None or firmware_returns is not None or state_join is not None or instruction_limit != 10000 or context_limit != 256:
+        if call_depth_limit is not None or data_ranges is not None or vector_ranges is not None or thunks is not None or evidence is not None or jump_tables is not None or firmware_returns is not None or state_join is not None or vdc_stores is not None or instruction_limit != 10000 or context_limit != 256:
             raise ValueError('CD traversal options require an explicit analysis policy')
         return None
     if analysis_policy not in (ANALYSIS_POLICY, FAR_CALL_POLICY, VECTOR_POLICY):
@@ -391,6 +391,12 @@ def _analysis_options(analysis_policy, call_depth_limit, data_ranges, instructio
         if state_join != STATE_JOIN:
             raise ValueError('Unsupported CD analysis state join')
         result['state_join'] = state_join
+    if vdc_stores is not None:
+        if analysis_policy not in (FAR_CALL_POLICY, VECTOR_POLICY):
+            raise ValueError('VDC immediate stores require a stack-value analysis policy')
+        if vdc_stores != VDC_IMMEDIATE_STORES:
+            raise ValueError('Unsupported CD analysis VDC store rule')
+        result['vdc_immediate_stores'] = vdc_stores
     return result
 
 
@@ -402,11 +408,12 @@ def _admit_analysis(value):
     if type(value) is dict and 'jump_tables' in value: fields.add('jump_tables')
     if type(value) is dict and 'firmware_returns' in value: fields.add('firmware_returns')
     if type(value) is dict and 'state_join' in value: fields.add('state_join')
+    if type(value) is dict and 'vdc_immediate_stores' in value: fields.add('vdc_immediate_stores')
     _fields(value, fields, 'CD analysis options')
     result = _analysis_options(value['policy'], value['call_depth_limit'], value['data_ranges'],
                                value['instruction_limit'], value['context_limit'], value.get('vector_ranges'),
                                value.get('thunks'), value.get('evidence'), value.get('jump_tables'),
-                               value.get('firmware_returns'), value.get('state_join'))
+                               value.get('firmware_returns'), value.get('state_join'), value.get('vdc_immediate_stores'))
     if result is None or not exact(value, result):
         raise ValueError('CD analysis options must be canonical')
     return result
@@ -529,7 +536,8 @@ def _derive(document, images, store, analysis=None, resident=None):
                     **(dict(jump_tables=analysis['jump_tables']) if 'jump_tables' in analysis else {}),
                     **(dict(evidence=analysis['evidence']['identities']) if 'evidence' in analysis else {}),
                     **(dict(firmware_returns=analysis['firmware_returns']) if 'firmware_returns' in analysis else {}),
-                    **(dict(state_join=True) if 'state_join' in analysis else {}))
+                    **(dict(state_join=True) if 'state_join' in analysis else {}),
+                    **(dict(vdc_stores=True) if 'vdc_immediate_stores' in analysis else {}))
                 for row in instructions:
                     union[instruction_key(row)] = row
                 membership += len(instructions)
@@ -682,7 +690,7 @@ def admit(path, source_images, store, snapshot):
 def declare(map_path, output, *, disc, toc, libchdr=None, analysis_policy=None, call_depth_limit=None,
             data_ranges=None, instruction_limit=10000, context_limit=256, resident_snapshot=None, resident_ranges=None,
             vector_ranges=None, graph_record='full', thunks=None, evidence_history=None, jump_tables=None,
-            firmware_returns=None, state_join=None):
+            firmware_returns=None, state_join=None, vdc_stores=None):
     """Derive a closed declaration graph from an explicit numeric map and media.
 
     The optional analysis policy binds all traversal options into the declaration.
@@ -701,7 +709,7 @@ def declare(map_path, output, *, disc, toc, libchdr=None, analysis_policy=None, 
     from .discovery import _directory
     evidence = None if evidence_history is None else evidence_from_history(evidence_history)
     analysis = _analysis_options(analysis_policy, call_depth_limit, data_ranges, instruction_limit, context_limit, vector_ranges, thunks, evidence, jump_tables,
-                                 firmware_returns, state_join)
+                                 firmware_returns, state_join, vdc_stores)
     if graph_record == 'digest' and analysis is None:
         raise ValueError('A digest graph record requires a bounded analysis policy')
     resident = None

@@ -195,6 +195,14 @@ on load:
   - Joining can lose a fact some path needed: a `TAM` or indexed jump that
     became unknown stops as a frontier. It never invents a target.
 
+- **`--vdc-immediate-stores`** (`vdc_stores="st0-st2-vdc-registers-v1"`)
+  lets the walk continue past `ST0`/`ST1`/`ST2`.
+  - These instructions only store an immediate into a VDC register on the
+    hardware page. They change no CPU memory, code or mapping, and VDC DMA
+    moves only VRAM and the SATB.
+  - Without the option, they stay `opaque_device_write` frontiers as before.
+  - Other device stores (`STA` to I/O addresses) remain barriers.
+
 ## Declared jump tables
 
 `declare-cd-loads --jump-tables tables.json` (stack-value policies) accepts up to

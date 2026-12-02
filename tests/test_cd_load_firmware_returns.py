@@ -96,6 +96,19 @@ class FirmwareReturnTests(unittest.TestCase):
             with self.subTest(label), self.assertRaises(ValueError):
                 cd.declare(map_path, self.root/('plain-'+label), **images, analysis_policy=cd.ANALYSIS_POLICY, **options)
 
+    def test_vdc_immediate_stores_continue_only_when_selected(self):
+        # $4000 ST0 #$05 ; $4002 ST1 #$00 ; $4004 ST2 #$00 ; $4006 LDA #$01 ; $4008 BRA *
+        raw = bytearray(0x2000);raw[:10] = bytes.fromhex('0305' '1300' '2300' 'a901' '80fe')
+        map_path, images = self.media('vdc', bytes(raw))
+        stopped = self.declare('stopped', map_path, images)
+        self.assertEqual([row['reason'] for row in self.graph(stopped)['unresolved']], ['opaque_device_write'])
+        selected = self.declare('selected', map_path, images, vdc_stores=cd.VDC_IMMEDIATE_STORES)
+        self.assertIn((0x4008, tuple(MPR)), self.found(selected))
+        self.assertEqual(json.loads(selected.path.read_bytes())['analysis']['vdc_immediate_stores'], cd.VDC_IMMEDIATE_STORES)
+        self.assertEqual(cd.load(selected.path, images).sha256, selected.sha256)
+        with self.assertRaises(ValueError):
+            self.declare('unknown', map_path, images, vdc_stores='every-device')
+
     def test_state_join_collapses_counted_loops_and_keeps_the_identities(self):
         map_path, images = self.module()
         exact = self.declare('exact', map_path, images, firmware_returns=[0xE06C, 0xE09F])

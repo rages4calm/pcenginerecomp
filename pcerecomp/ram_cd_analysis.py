@@ -23,6 +23,9 @@ VECTOR_POLICY = 'bounded-ram-cd-vectors-v1'
 # The System Card's service jump table: logical $E000-$E0FF under MPR7 = $00.
 FIRMWARE_ENTRY_FIRST, FIRMWARE_ENTRY_LAST = 0xE000, 0xE0FF
 STATE_JOIN = 'pc-mpr-frames-depth-meet-v1'
+# ST0/ST1/ST2 store an immediate into a VDC register on the hardware page; they
+# change no CPU memory, code or mapping.
+VDC_IMMEDIATE_STORES = 'st0-st2-vdc-registers-v1'
 _WRITERS = {'STA', 'STX', 'STY', 'STZ', 'ASL', 'LSR', 'ROL', 'ROR',
             'INC', 'DEC', 'TSB', 'TRB'}
 _PUSH = {'PHA', 'PHP', 'PHX', 'PHY'}
@@ -32,7 +35,7 @@ _POP = {'PLA', 'PLP', 'PLX', 'PLY'}
 def derive(entries, mapping, *, fetch, is_code, is_ram, canonical,
            instruction_limit, context_limit, call_depth_limit=None, far_calls=False,
            vector_jumps=False, read_vector_byte=None, is_vector=None, thunks=None, read_byte=None, evidence=None, jump_tables=None,
-           firmware_returns=None, state_join=False):
+           firmware_returns=None, state_join=False, vdc_stores=False):
     """Select a versioned analysis without changing the original graph shape."""
     if type(far_calls) is not bool:
         raise ValueError('RAM/CD far-call selection requires a boolean')
@@ -50,6 +53,10 @@ def derive(entries, mapping, *, fetch, is_code, is_ram, canonical,
         raise ValueError('RAM/CD byte reads require declared thunks or jump tables')
     if evidence is not None and not (far_calls or vector_jumps):
         raise ValueError('RAM/CD execution evidence requires stack analysis')
+    if type(vdc_stores) is not bool:
+        raise ValueError('RAM/CD VDC store selection requires a boolean')
+    if vdc_stores and not (far_calls or vector_jumps):
+        raise ValueError('RAM/CD VDC immediate stores require stack analysis')
     if type(state_join) is not bool:
         raise ValueError('RAM/CD state join selection requires a boolean')
     if (firmware_returns is not None or state_join) and not (far_calls or vector_jumps):
@@ -69,7 +76,7 @@ def derive(entries, mapping, *, fetch, is_code, is_ram, canonical,
             context_limit=context_limit, call_depth_limit=call_depth_limit,
             vector_jumps=vector_jumps, read_vector_byte=read_vector_byte, is_vector=is_vector,
             thunks=thunks, read_byte=read_byte, evidence=evidence, jump_tables=jump_tables,
-            firmware_returns=firmware_returns, state_join=state_join)
+            firmware_returns=firmware_returns, state_join=state_join, vdc_stores=vdc_stores)
     return _derive_plain(entries, mapping, fetch=fetch, is_code=is_code,
         is_ram=is_ram, canonical=canonical, instruction_limit=instruction_limit,
         context_limit=context_limit, call_depth_limit=call_depth_limit)
@@ -276,7 +283,7 @@ def _derive_plain(entries, mapping, *, fetch, is_code, is_ram, canonical,
 def _derive_stack(entries, mapping, *, fetch, is_code, is_ram, canonical,
                   instruction_limit, context_limit, call_depth_limit, vector_jumps=False,
                   read_vector_byte=None, is_vector=None, thunks=None, read_byte=None, evidence=None, jump_tables=None,
-                  firmware_returns=None, state_join=False):
+                  firmware_returns=None, state_join=False, vdc_stores=False):
     """Track only stack bytes produced by analyzed instructions.
 
     This is an abstract byte stack, never a read of snapshot stack contents.
@@ -380,7 +387,7 @@ def _derive_stack(entries, mapping, *, fetch, is_code, is_ram, canonical,
     def write_barrier(ins, mpr, facts, transfer, frames, cells):
         name, mode = ins.mnemonic, ins.mode
         if mode == 'blk':return 'block_transfer_changes_memory'
-        if name in ('ST0', 'ST1', 'ST2'):return 'opaque_device_write'
+        if name in ('ST0', 'ST1', 'ST2'):return None if vdc_stores else 'opaque_device_write'
         targets = []
         implicit = name in _PUSH or name in ('JSR', 'BSR')
         if implicit:targets = range(0x2100, 0x2200)
