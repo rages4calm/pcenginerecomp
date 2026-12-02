@@ -19,16 +19,33 @@ def _recorder_profile_contract():
 # loads, stores, ALU and compares in every mode, VDC immediate stores, and
 # block transfers (their bodies already fetch every operand through the bus).
 LIVE_OPCODES = DATA_OPCODES | {0x03, 0x13, 0x23} | BLOCK_OPCODES
+# Control flow may be live too: JMP abs, JSR and BSR, the relative branches and
+# BBR/BBS take their target (and BBR/BBS their zero-page byte) from the operands
+# the guard just read. The next instruction is found by the ordinary dispatch,
+# like an indirect jump: native at a compiled target, interpreted otherwise.
+# Indirect JMPs and returns have no operand target and stay excluded.
+RELATIVE_BRANCHES = frozenset({0x80, 0x10, 0x30, 0x50, 0x70, 0x90, 0xB0, 0xD0, 0xF0})
+CONTROL_LIVE_OPCODES = frozenset({0x4C, 0x20, 0x44}) | RELATIVE_BRANCHES | BIT_BRANCH_OPCODES
+LIVE_SITE_OPCODES = LIVE_OPCODES | CONTROL_LIVE_OPCODES
 OPERAND_LIVE_PROTOCOL = 'guarded_opcode_live_operands_v1'
 
 
 def body(ins: dict, immediate=None, live=False) -> tuple[str, str]:
     op, *args = ins["data"]
-    if live and op not in LIVE_OPCODES:
-        raise ValueError('Operand-live sites support data-access, ST0/ST1/ST2 and block-transfer opcodes')
+    if live and op not in LIVE_SITE_OPCODES:
+        raise ValueError('Operand-live sites support data-access, ST0/ST1/ST2, block-transfer and direct control-flow opcodes')
     lo = '(*operand_0)' if live else args[0] if args else 0
     word = (lo | args[1] << 8) if len(args) > 1 and not live else lo
     next_pc = (ins["pc"] + len(ins["data"])) & 0xFFFF
+    target = ins.get("target")
+    if live and op in CONTROL_LIVE_OPCODES:
+        # The target from the live operands: absolute for JMP/JSR, a signed
+        # offset from the next instruction for BSR, branches and BBR/BBS.
+        if op in (0x4C, 0x20):
+            word = target = "static_cast<std::uint16_t>((*operand_0)|(unsigned(*operand_1)<<8))"
+        else:
+            offset = "(*operand_1)" if op in BIT_BRANCH_OPCODES else "(*operand_0)"
+            target = f"static_cast<std::uint16_t>({next_pc}+static_cast<std::int8_t>{offset})"
     cycles = "2"
     code = ""
     if op == 0x00:
@@ -63,8 +80,9 @@ def body(ins: dict, immediate=None, live=False) -> tuple[str, str]:
         code, cycles = data_body(ins,immediate,live)
     elif op in BIT_BRANCH_OPCODES:
         bit = 1 << ((op >> 4) & 7)
-        test = f"(bus.read(s,{0x2000|lo})&{bit}) {'!=' if op&128 else '=='} 0"
-        code = f"bool taken={test}; s.pc=taken ? {ins['target']}:{next_pc};"
+        zero_page = f"(0x2000|{lo})" if live else 0x2000 | lo  # A live site reads its zero-page byte at run time.
+        test = f"(bus.read(s,{zero_page})&{bit}) {'!=' if op&128 else '=='} 0"
+        code = f"bool taken={test}; s.pc=taken ? {target}:{next_pc};"
         next_pc, cycles = None, "(taken ? 8:6)"
     elif op in TEST_OPCODES:
         mode, name = ins["mode"], ins["mnemonic"]
@@ -171,7 +189,7 @@ def body(ins: dict, immediate=None, live=False) -> tuple[str, str]:
     elif op == 0x44:
         ret = (next_pc-1)&0xFFFF
         code = f"push(bus,s,{ret>>8}); push(bus,s,{ret&255});"
-        next_pc, cycles = ins["target"], "8"
+        next_pc, cycles = target, "8"
     elif op == 0x40:
         code = "s.p=static_cast<std::uint8_t>(pop(bus,s)&~B); auto low=pop(bus,s); auto high=pop(bus,s); s.pc=static_cast<std::uint16_t>(low|(unsigned(high)<<8)); ++s.rti_steps;"
         next_pc, cycles = None, "7"
@@ -181,7 +199,7 @@ def body(ins: dict, immediate=None, live=False) -> tuple[str, str]:
     elif ins["mnemonic"] in ("BRA", "BPL", "BMI", "BVC", "BVS", "BCC", "BCS", "BNE", "BEQ"):
         condition = {"BRA": "true", "BPL": "!(s.p & N)", "BMI": "s.p & N", "BVC": "!(s.p & V)",
                      "BVS": "s.p & V", "BCC": "!(s.p & C)", "BCS": "s.p & C", "BNE": "!(s.p & Z)", "BEQ": "s.p & Z"}[ins["mnemonic"]]
-        code = f"bool taken={condition}; s.pc=taken ? {ins['target']} : {next_pc};"
+        code = f"bool taken={condition}; s.pc=taken ? {target} : {next_pc};"
         next_pc, cycles = None, "(taken ? 4 : 2)"
     elif op in (0x03, 0x13, 0x23):
         port = {3:0, 19:2, 35:3}[op]
