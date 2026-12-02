@@ -101,6 +101,20 @@ class PresentationOptions(unittest.TestCase):
                 with self.subTest(bad=bad), self.assertRaises((ValueError, OSError)):
                     _presentation_args({'desktop': True}, bad)
 
+    def test_playtest_marks_and_residual_log_become_host_flags(self):
+        with tempfile.TemporaryDirectory() as directory:
+            marks = Path(directory)/'marks'; marks.mkdir()
+            residual = Path(directory)/'residual.jsonl'
+            self.assertEqual(_presentation_args({'desktop': True}, {
+                'marks_dir': marks, 'mark_watch': [0x1F0012, 0x1F2D18 - 0x1000], 'residual_log': residual}),
+                ['--marks-dir', str(marks.resolve()), '--mark-watch', '1F0012', '--mark-watch', '1F1D18',
+                 '--residual-log', str(residual.resolve())])
+            for bad in ({'mark_watch': [0x1F0012]}, {'marks_dir': marks, 'mark_watch': []},
+                        {'marks_dir': marks, 'mark_watch': [0x1F2000]}, {'residual_log': ''},
+                        {'residual_log': Path(directory)/'missing'/'r.jsonl'}, {'residual_log': marks}):
+                with self.subTest(bad=bad), self.assertRaises((ValueError, OSError)):
+                    _presentation_args({'desktop': True}, bad)
+
     def test_existing_presentation_arguments_unchanged(self):
         self.assertEqual(_presentation_args({'desktop': True}, {
             'mode': 'square', 'filter': 'linear', 'shader': 'crt-mask', 'fullscreen': False, 'scale': 2}),

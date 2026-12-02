@@ -284,6 +284,9 @@ int main(int argc, char** argv) {
         const char* menu_settings_path=nullptr; // #172: in-game menu choices, saved for the launcher
         const char* port_menu_arg=nullptr;      // #172: the port's settings, labelled for the menu
         const char* screenshot_dir=nullptr;     // #148: screenshot hotkey output
+        const char* marks_dir=nullptr;          // #197: numbered playtest marks
+        const char* residual_log_path=nullptr;  // #197: crash-safe interpreter residual
+        std::vector<std::uint32_t> mark_watch;  // #197: WRAM bytes logged with each mark
         const char* fast_forward_speed=nullptr; // #148: hold-to-fast-forward cap
         const char* checkpoint_load=nullptr;
         const char* checkpoint_inspect=nullptr;
@@ -367,6 +370,14 @@ int main(int argc, char** argv) {
             else if(name=="--checkpoint-context" && !checkpoint_context) checkpoint_context=argv[option+1];
             else if(name=="--quick-state-dir" && !quick_state_dir) quick_state_dir=argv[option+1];
             else if(name=="--screenshot-dir" && !screenshot_dir) screenshot_dir=argv[option+1];
+            else if(name=="--marks-dir" && !marks_dir) marks_dir=argv[option+1];
+            else if(name=="--residual-log" && !residual_log_path) residual_log_path=argv[option+1];
+            else if(name=="--mark-watch") {
+                const auto value=std::strtoul(argv[option+1],nullptr,16);
+                if(value<0x1F0000 || value>0x1F1FFF || mark_watch.size()>=16)
+                    throw pce::Fault("--mark-watch takes up to 16 WRAM addresses 1F0000..1F1FFF");
+                mark_watch.push_back(static_cast<std::uint32_t>(value));
+            }
             else if(name=="--fast-forward-speed" && !fast_forward_speed) fast_forward_speed=argv[option+1];
             else if(name=="--checkpoint-load" && !checkpoint_load) checkpoint_load=argv[option+1];
             else if(name=="--checkpoint-inspect" && !checkpoint_inspect) checkpoint_inspect=argv[option+1];
@@ -1169,7 +1180,7 @@ int main(int argc, char** argv) {
             if(!cheats.empty())identity.string(cheats.identity());
             return pce::checkpoint_hash(identity.data);
         };
-        if(checkpoint_directory || quick_state_dir) {
+        if(checkpoint_directory || quick_state_dir || marks_dir) {
             if(checkpoint_directory) {
                 if(std::filesystem::is_symlink(utf8_path(checkpoint_directory)))throw pce::Fault("checkpoint directory cannot be a symbolic link");
                 checkpoint_root=std::filesystem::canonical(utf8_path(checkpoint_directory));
@@ -1203,6 +1214,30 @@ int main(int argc, char** argv) {
                boot_state_out || disc_origin_enabled || legacy_recorder || checkpoint_report || checkpoint_bram_export)
                 throw pce::Fault("quick state is a player feature: it excludes input scripts, captures, traces, verification and diagnostics");
             quick_identity=compute_checkpoint_identity("pce-quick-state-v1",false);
+        }
+        // Playtest marks (#197): numbered states in the quick-state encoding and
+        // identity, so a mark can be copied into a quick-state slot and loaded.
+        // A mark only saves; it never loads, so it coexists with captures.
+        std::filesystem::path marks_root;std::string mark_identity;std::uint64_t mark_number=0;
+        if(marks_dir) {
+            if(std::filesystem::is_symlink(utf8_path(marks_dir)))throw pce::Fault("marks directory cannot be a symbolic link");
+            marks_root=std::filesystem::canonical(utf8_path(marks_dir));
+            if(!std::filesystem::is_directory(marks_root))throw pce::Fault("--marks-dir requires an existing directory");
+            mark_identity=quick_identity.empty() ? compute_checkpoint_identity("pce-quick-state-v1",false):quick_identity;
+            // Continue numbering after any marks already in the directory.
+            for(const auto& entry:std::filesystem::directory_iterator(marks_root)) {
+                const auto name=entry.path().filename().string();
+                if(name.rfind("mark-",0)==0 && entry.path().extension()==".pcec") {
+                    const auto digits=name.substr(5,name.size()-10);
+                    if(!digits.empty() && digits.size()<10 && std::all_of(digits.begin(),digits.end(),[](char c){return c>='0'&&c<='9';}))
+                        mark_number=std::max<std::uint64_t>(mark_number,std::stoull(digits));
+                }
+            }
+        } else if(!mark_watch.empty())throw pce::Fault("--mark-watch requires --marks-dir");
+        if(residual_log_path) {
+            const auto path=utf8_path(residual_log_path);
+            if(std::filesystem::is_symlink(path) || (std::filesystem::exists(path) && !std::filesystem::is_regular_file(path)))
+                throw pce::Fault("--residual-log requires a regular file path");
         }
         const auto ff_speed=fast_forward_speed ? number(fast_forward_speed):4;
         if(ff_speed<2 || ff_speed>16)throw pce::Fault("--fast-forward-speed requires 2..16");
@@ -1300,6 +1335,8 @@ int main(int argc, char** argv) {
             title_audit=std::make_unique<TitleAuditFile>(title_audit_path);
             title_audit->write("{\"format\":\"pce-title-adapter-audit-1\",\"schema\":1,\"adapter\":"+title_adapter.status_json()+"}");
         }
+        if(!code_capture_path && residual_log_path)  // #197: observe without a final capture file.
+            code_capture=std::make_unique<pce::CodeCapture>(pce::CodeCapture::ResidualOnly{},1048576);
         if(code_capture_path) code_capture=std::make_unique<pce::CodeCapture>(std::filesystem::path(std::u8string(reinterpret_cast<const char8_t*>(code_capture_path))),static_cast<std::size_t>(observation_limit),
             extended_capture ? pce::CodeCapture::Profile::extended:pce::CodeCapture::Profile::legacy);
         if(code_capture && reference_enabled)code_capture->set_execution_policy(false,tier,static_cast<unsigned>(native_span_limit));
@@ -1341,15 +1378,17 @@ int main(int argc, char** argv) {
             .display_paced=display_paced,
         });
         {   // Declared hotkeys need their outputs; refuse now, not at the first press.
-            bool wants_state=false,wants_shot=false;
+            bool wants_state=false,wants_shot=false,wants_marks=false;
             auto note=[&](pce::DesktopHotkey h) {
                 wants_state|=h==pce::DesktopHotkey::quick_save || h==pce::DesktopHotkey::quick_load;
                 wants_shot|=h==pce::DesktopHotkey::screenshot;
+                wants_marks|=h==pce::DesktopHotkey::mark;
             };
             for(const auto h:host.hotkeys().keyboard)note(h);
             for(const auto h:host.hotkeys().gamepad)note(h);
             if(wants_state && !quick_state_dir)throw pce::Fault("quick save/load hotkeys require --quick-state-dir");
             if(wants_shot && !screenshot_dir)throw pce::Fault("the screenshot hotkey requires --screenshot-dir");
+            if(wants_marks && !marks_dir)throw pce::Fault("the mark hotkey requires --marks-dir");
         }
         // In-game menu (#172): only when the input profile binds a menu hotkey.
         pce::DesktopMenu menu;
@@ -1743,9 +1782,9 @@ int main(int argc, char** argv) {
         // Host actions (#148): hotkeys or the development "hotkey" command queue
         // them; the dispatch loop performs them between dispatch calls, where no
         // dispatcher holds CPU state or a deadline.
-        enum class HostAction {quick_save,quick_load,screenshot};
+        enum class HostAction {quick_save,quick_load,screenshot,mark};
         std::vector<HostAction> host_actions;
-        std::uint64_t quick_saves=0,quick_loads=0,screenshots=0;
+        std::uint64_t quick_saves=0,quick_loads=0,screenshots=0,marks=0;
         std::string last_host_action_error;
         const auto quick_host_state=[&] {
             pce::CheckpointHostState state;
@@ -1803,6 +1842,38 @@ int main(int argc, char** argv) {
 #endif
             ++quick_loads;
         };
+        const auto mark=[&] {
+            const auto number_text=std::to_string(++mark_number);
+            const auto state=marks_root/("mark-"+number_text+".pcec"),fresh=marks_root/("mark-"+number_text+".new");
+            if(std::filesystem::exists(state))throw pce::Fault("mark file already exists");
+            std::error_code ignored;std::filesystem::remove(fresh,ignored);
+            (void)pce::save_checkpoint_file(fresh,mark_identity,bus,s,quick_host_state());
+            std::filesystem::rename(fresh,state);
+            bool picture=false;
+#ifdef PCE_DESKTOP
+            host.save_screenshot(path_utf8(marks_root/("mark-"+number_text+".png")));picture=true;
+#endif
+            const auto now=std::chrono::system_clock::now();
+            const auto seconds=std::chrono::duration_cast<std::chrono::seconds>(now.time_since_epoch()).count();
+            std::ostringstream line;
+            line<<"{\"mark\":"<<number_text<<",\"frame\":"<<bus.vdc.video.sequence()<<",\"ticks\":"<<s.ticks
+                <<",\"pc\":"<<s.pc<<",\"mpr\":[";
+            for(unsigned i=0;i<8;++i)line<<(i?",":"")<<unsigned(s.mpr[i]);
+            line<<"],\"unix_time\":"<<seconds<<",\"state\":\"mark-"<<number_text<<".pcec\",\"picture\":"
+                <<(picture ? "\"mark-"+number_text+".png\"":std::string("null"))<<",\"wram\":{";
+            for(std::size_t i=0;i<mark_watch.size();++i) {
+                char key[8];std::snprintf(key,sizeof key,"%06X",unsigned(mark_watch[i]));
+                line<<(i?",":"")<<'"'<<key<<"\":"<<unsigned((*bus.bytes)[bus.backing_address(mark_watch[i])]);
+            }
+            line<<"}}\n";
+            std::ofstream log(marks_root/"marks.jsonl",std::ios::binary|std::ios::app);
+            log<<line.str();log.flush();
+            if(!log)throw pce::Fault("cannot append marks.jsonl");
+#ifdef PCE_DESKTOP
+            host.show_notice("MARKED "+number_text);
+#endif
+            ++marks;
+        };
         const auto run_host_actions=[&] {
             auto actions=std::move(host_actions);host_actions.clear();
             for(const auto action:actions) {
@@ -1810,6 +1881,7 @@ int main(int argc, char** argv) {
                 try {
                     if(action==HostAction::quick_save)quick_save();
                     else if(action==HostAction::quick_load)quick_load();
+                    else if(action==HostAction::mark)mark();
                     else {
 #ifdef PCE_DESKTOP
                         std::ostringstream name;name<<"screenshot-"<<bus.vdc.video.sequence()<<'-'<<screenshots<<".png";
@@ -1824,11 +1896,17 @@ int main(int argc, char** argv) {
         const auto host_actions_json=[&] {
             std::ostringstream json;
             json<<"{\"quick_saves\":"<<quick_saves<<",\"quick_loads\":"<<quick_loads<<",\"screenshots\":"<<screenshots
+                <<",\"marks\":"<<marks
                 <<",\"pending\":"<<host_actions.size()<<",\"last_error\":\"";
             for(const char c:last_host_action_error)json<<(c=='"' || c==char(92) || c<32 ? ' ':c);  // No JSON escapes needed.
             json<<"\"}";return json.str();
         };
         const auto queue_host_action=[&](HostAction action) {
+            if(action==HostAction::mark) {
+                if(marks_root.empty())throw pce::Fault("marks require --marks-dir");
+                if(host_actions.size()<16)host_actions.push_back(action);
+                return;
+            }
             if(action!=HostAction::screenshot && quick_root.empty())throw pce::Fault("quick save/load requires --quick-state-dir");
             if(action==HostAction::screenshot && !screenshot_dir)throw pce::Fault("screenshots require --screenshot-dir");
 #ifndef PCE_DESKTOP
@@ -2187,6 +2265,7 @@ int main(int argc, char** argv) {
                 if(hotkey==pce::DesktopHotkey::quick_save)queue_host_action(HostAction::quick_save);
                 else if(hotkey==pce::DesktopHotkey::quick_load)queue_host_action(HostAction::quick_load);
                 else if(hotkey==pce::DesktopHotkey::screenshot)queue_host_action(HostAction::screenshot);
+                else if(hotkey==pce::DesktopHotkey::mark)queue_host_action(HostAction::mark);
             }
             fast_forward_held=host.fast_forward_held();
             host.set_speed(fast_forward_held ? static_cast<unsigned>(ff_speed):1);
@@ -2215,6 +2294,7 @@ int main(int argc, char** argv) {
                     if(action=="quick_save")queue_host_action(HostAction::quick_save);
                     else if(action=="quick_load")queue_host_action(HostAction::quick_load);
                     else if(action=="screenshot")queue_host_action(HostAction::screenshot);
+                    else if(action=="mark")queue_host_action(HostAction::mark);
 #ifdef PCE_DESKTOP
                     // #172: open/close the menu and press its keys, as the player would.
                     else if(action=="menu")menu_toggle();
@@ -2230,7 +2310,7 @@ int main(int argc, char** argv) {
                         return std::string("{\"menu_open\":")+(menu.open?"true":"false")+",\"selected\":"+std::to_string(menu.selected)+"}";
                     }
 #endif
-                    else throw pce::Fault("hotkey action must be quick_save, quick_load, screenshot, menu or a menu key");
+                    else throw pce::Fault("hotkey action must be quick_save, quick_load, screenshot, mark, menu or a menu key");
                     return std::string("{\"queued\":")+std::to_string(host_actions.size())+"}";
                 };
                 snapshot.frame_ticks=bus.vdc.video.completed_ticks();
@@ -2349,7 +2429,7 @@ int main(int argc, char** argv) {
                     json<<"},";
 #endif
                     if(!cheats.empty())json<<"\"cheats\":"<<cheats.status_json()<<',';
-                    if(!quick_root.empty() || screenshot_dir)json<<"\"host_actions\":"<<host_actions_json()<<',';
+                    if(!quick_root.empty() || screenshot_dir || !marks_root.empty())json<<"\"host_actions\":"<<host_actions_json()<<',';
                     json<<"\"debug_memory\":{\"write_enabled\":"<<(memory_write_enabled ? "true":"false")
                         <<",\"write_requests\":"<<memory_write_requests<<",\"bytes_changed\":"<<memory_bytes_changed
                         <<"},\"pc\":"<<s.pc<<",\"native_steps\":"<<s.native_steps<<",\"interpreter_steps\":"<<s.interpreter_steps
@@ -2565,8 +2645,16 @@ int main(int argc, char** argv) {
                 pump();std::this_thread::sleep_for(std::chrono::milliseconds(1));
             }
             dispatch_started=true;
+            // #197: republish the interpreter residual about every 30 s of wall
+            // time, so a crash or kill loses at most that much.
+            auto residual_due=std::chrono::steady_clock::now()+std::chrono::seconds(30);
+            std::uint64_t residual_poll=0;  // Loop passes; the clock is read every 4096.
             for(std::uint64_t i=0; i<max_steps;) {
                 if(!host_actions.empty() && !host_quit && !wall_expired)run_host_actions();
+                if(residual_log_path && (++residual_poll&4095)==0 && std::chrono::steady_clock::now()>=residual_due) {
+                    code_capture->write_residual(utf8_path(residual_log_path));
+                    residual_due=std::chrono::steady_clock::now()+std::chrono::seconds(30);
+                }
 #ifdef PCE_NATIVE_SPAN
                 if(native_span_option && !reference_selected && !bus_trace && !firmware.any()) {
                     struct BoundaryContext {
@@ -2647,7 +2735,8 @@ int main(int argc, char** argv) {
             bus_trace->write(utf8_path(bus_trace_path),metadata);
             bus_trace_sha256=pce::detail::file_sha256(bus_trace_path);
         }
-        if(code_capture) code_capture->finish();
+        if(code_capture && residual_log_path)code_capture->write_residual(utf8_path(residual_log_path));
+        if(code_capture && code_capture->has_output()) code_capture->finish();
         drain_audio();
         if(wave)wave->finish();
         if(firmware_log)firmware_log->finish();
@@ -2788,7 +2877,7 @@ int main(int argc, char** argv) {
         report << "},";
         // A cheat run is never qualification evidence; its presence says so.
         if(!cheats.empty())report<<"\"cheats\":"<<cheats.status_json()<<',';
-        if(!quick_root.empty() || screenshot_dir)report<<"\"host_actions\":"<<host_actions_json()<<',';
+        if(!quick_root.empty() || screenshot_dir || !marks_root.empty())report<<"\"host_actions\":"<<host_actions_json()<<',';
         // Cheats or a quick load make a run a player's session, not evidence.
         if(!cheats.empty() || quick_loads)report<<"\"qualification_evidence\":false,";
         report << "\"development\":{\"enabled\":" << (dev ? "true":"false") << ",\"port\":" << (dev ? dev->port():0)

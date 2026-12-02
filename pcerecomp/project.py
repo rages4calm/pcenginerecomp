@@ -1402,7 +1402,7 @@ def _presentation_args(built, presentation, *, renderer=False):
     if presentation is None:
         return []
     shader_keys = SHADER_CONTROLS
-    options = _table(presentation, set(), {"mode", "filter", "shader", "fullscreen", "scale", "input_profile", "softness", "persistence", "port_view", "port_settings", "port_files", "vsync", "present_rate", "menu_settings", "cheats", "quick_state_dir", "screenshot_dir", "fast_forward_speed", "palette", *shader_keys}, "presentation")
+    options = _table(presentation, set(), {"mode", "filter", "shader", "fullscreen", "scale", "input_profile", "softness", "persistence", "port_view", "port_settings", "port_files", "vsync", "present_rate", "menu_settings", "cheats", "quick_state_dir", "screenshot_dir", "fast_forward_speed", "palette", "marks_dir", "mark_watch", "residual_log", *shader_keys}, "presentation")
     if options and built.get("desktop") is not True:
         raise ValueError("Presentation options require a desktop consumer build")
     args = []
@@ -1457,7 +1457,8 @@ def _presentation_args(built, presentation, *, renderer=False):
     if 'cheats' in options:
         args += _cheat_args(options['cheats'])
     # #148 hotkey outputs; the keys themselves are declared in the input profile.
-    for key, flag in (('quick_state_dir', '--quick-state-dir'), ('screenshot_dir', '--screenshot-dir')):
+    for key, flag in (('quick_state_dir', '--quick-state-dir'), ('screenshot_dir', '--screenshot-dir'),
+                      ('marks_dir', '--marks-dir')):
         if key in options:
             value = options[key]
             if not isinstance(value, (str, Path)) or not str(value):
@@ -1466,6 +1467,24 @@ def _presentation_args(built, presentation, *, renderer=False):
             if not folder.is_dir():
                 raise ValueError(f'{key} requires an existing directory')
             args += [flag, str(folder)]
+    if 'mark_watch' in options:
+        # #197: WRAM bytes logged with each mark (area, HP...), physical addresses.
+        values = options['mark_watch']
+        if 'marks_dir' not in options:
+            raise ValueError('mark_watch requires marks_dir')
+        if not isinstance(values, list) or not 1 <= len(values) <= 16:
+            raise ValueError('mark_watch requires 1..16 WRAM addresses')
+        for value in values:
+            args += ['--mark-watch', '%06X' % _integer(value, 0x1F0000, 0x1F1FFF, 'mark_watch address')]
+    if 'residual_log' in options:
+        # #197: interpreter-run identities, republished about every 30 s.
+        value = options['residual_log']
+        if not isinstance(value, (str, Path)) or not str(value):
+            raise ValueError('residual_log requires a file path')
+        path = Path(value).resolve()
+        if not path.parent.is_dir() or path.is_dir():
+            raise ValueError('residual_log requires a file in an existing directory')
+        args += ['--residual-log', str(path)]
     if 'menu_settings' in options:
         # #172: the in-game menu saves its choices here for the next launch.
         value = options['menu_settings']

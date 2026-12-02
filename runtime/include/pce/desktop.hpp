@@ -112,6 +112,9 @@ public:
     // Show a finished menu image (drawn by the port), or the host's own overlay
     // over `background`. Neither counts as a guest-frame present.
     void present_menu_image(const VideoFrame& image);
+    // A short note drawn over the picture (e.g. "MARKED 3") for a while; it
+    // never pauses play or changes the guest image.
+    void show_notice(const std::string& text, unsigned milliseconds=2000);
     struct MenuOverlayRow { std::string section, label, value, help; bool selected=false, next_launch=false, action=false, changed=false; };
     void present_menu_overlay(const VideoFrame& background, const std::string& title,
                               const std::vector<MenuOverlayRow>& rows, std::uint64_t refresh);

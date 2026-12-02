@@ -98,6 +98,36 @@ public:
         last_.fill(std::numeric_limits<std::uint32_t>::max());
         entries_.reserve(capacity_); index_.reserve(capacity_);
     }
+    // Residual-only (#197): observes like an extended capture but has no final
+    // file; write_residual() publishes the interpreter-run identities instead.
+    struct ResidualOnly {};
+    CodeCapture(ResidualOnly,std::size_t capacity):capacity_(capacity),profile_(Profile::extended) {
+        if(capacity<1 || capacity>1048576U)throw Fault("residual log limit requires 1..1048576");
+        last_.fill(std::numeric_limits<std::uint32_t>::max());
+        entries_.reserve(capacity_); index_.reserve(capacity_);
+    }
+    bool has_output() const {return file_!=nullptr;}
+    // A pce-code-capture-2 file holding only identities that ran in the
+    // interpreter, each with its interpreted hits (native hits are omitted as
+    // 0, and retired_instructions is their sum, so the file validates and
+    // composes like any extended capture). Written beside the target and then
+    // swapped in, so a crash or kill leaves the previous complete file.
+    void write_residual(const std::filesystem::path& path) const {
+        auto fresh=path;fresh+=".new";
+        std::error_code ignored;std::filesystem::remove(fresh,ignored);
+#ifdef _WIN32
+        std::FILE* out=_wfopen(fresh.c_str(),L"wbx");
+#else
+        std::FILE* out=std::fopen(fresh.c_str(),"wbx");
+#endif
+        if(!out)throw Fault("cannot create residual log");
+        try {
+            write_extended(out,true);
+            if(std::fclose(out)!=0){out=nullptr;throw Fault("cannot close residual log");}
+            out=nullptr;
+            std::filesystem::rename(fresh,path);  // Replaces the previous file (std::filesystem semantics).
+        } catch(...) {if(out)std::fclose(out);std::filesystem::remove(fresh,ignored);throw;}
+    }
     CodeCapture(const CodeCapture&)=delete;
     CodeCapture& operator=(const CodeCapture&)=delete;
     ~CodeCapture() {if(file_) std::fclose(file_);}
@@ -194,10 +224,13 @@ public:
         }
         json<<"]}";return json.str();
     }
-    void finish() {
-        if(finished_) throw Fault("code capture already finalized");
+    void write_extended(std::FILE* out,bool residual) const {
         std::vector<const Entry*> ordered;ordered.reserve(entries_.size());
-        for(const auto& entry:entries_) ordered.push_back(&entry);
+        std::uint64_t residual_retired=0;
+        for(const auto& entry:entries_) {
+            if(residual && !entry.interpreted_hits)continue;
+            ordered.push_back(&entry);residual_retired+=entry.interpreted_hits;
+        }
         std::sort(ordered.begin(),ordered.end(),[](const auto* a,const auto* b) {
             const auto& x=a->identity;const auto& y=b->identity;
             if(x.mpr!=y.mpr) return x.mpr<y.mpr;
@@ -205,7 +238,6 @@ public:
             if(x.data!=y.data) return x.data<y.data;
             return x.length<y.length;
         });
-        if(profile_==Profile::extended) {
             // Framed bounded records are written only at closure, when loss and
             // retirement counters are final. Never allocate a whole-file string.
             std::size_t written=0;
@@ -213,7 +245,7 @@ public:
                 constexpr std::size_t maximum=512ULL*1024*1024;
                 if(line.empty() || line.size()>64*1024 || line.back()!='\n' || line.size()>maximum-written)
                     throw Fault("extended code-capture record/file byte limit exceeded");
-                if(std::fwrite(line.data(),1,line.size(),file_)!=line.size())
+                if(std::fwrite(line.data(),1,line.size(),out)!=line.size())
                     throw Fault("cannot write extended code capture");
                 written+=line.size();
             };
@@ -221,7 +253,7 @@ public:
             std::ostringstream header;
             header<<"{\"runtime_abi\":"<<abi_version<<",\"capacity\":"<<capacity_
                 <<",\"dropped_instructions\":"<<dropped_<<",\"unreadable_instructions\":"<<unreadable_
-                <<",\"retired_instructions\":"<<retired_<<",\"complete\":"<<(!dropped_&&!unreadable_ ? "true":"false");
+                <<",\"retired_instructions\":"<<(residual ? residual_retired:retired_)<<",\"complete\":"<<(!dropped_&&!unreadable_ ? "true":"false");
             checkpoint_fields(header);policy_fields(header);header<<"}\n";write(header.str());
             for(const auto* entry:ordered) {
                 const auto& key=entry->identity;
@@ -235,11 +267,26 @@ public:
                 }
                 row<<"],\"data\":[";
                 for(unsigned i=0;i<key.length;++i)row<<(i ? ",":"")<<unsigned(key.data[i]);
-                row<<"],\"native_hits\":"<<entry->native_hits<<",\"interpreted_hits\":"<<entry->interpreted_hits<<"}\n";
+                row<<"],\"native_hits\":"<<(residual ? 0:entry->native_hits)<<",\"interpreted_hits\":"<<entry->interpreted_hits<<"}\n";
                 write(row.str());
             }
             write("{\"record\":\"end\",\"observations\":"+std::to_string(ordered.size())+"}\n");
-            if(std::fflush(file_)!=0)throw Fault("cannot flush extended code capture");
+            if(std::fflush(out)!=0)throw Fault("cannot flush extended code capture");
+    }
+    void finish() {
+        if(finished_) throw Fault("code capture already finalized");
+        std::vector<const Entry*> ordered;ordered.reserve(entries_.size());
+        for(const auto& entry:entries_) ordered.push_back(&entry);
+        std::sort(ordered.begin(),ordered.end(),[](const auto* a,const auto* b) {
+            const auto& x=a->identity;const auto& y=b->identity;
+            if(x.mpr!=y.mpr) return x.mpr<y.mpr;
+            if(x.pc!=y.pc) return x.pc<y.pc;
+            if(x.data!=y.data) return x.data<y.data;
+            return x.length<y.length;
+        });
+        if(profile_==Profile::extended) {
+            if(!file_)throw Fault("residual-only capture has no final file");
+            write_extended(file_,false);
             finished_=true;return;
         }
         std::ostringstream json;

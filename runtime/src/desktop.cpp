@@ -336,6 +336,21 @@ struct DesktopHost::Impl {
     }
     struct MenuOverlay { std::string title; std::vector<DesktopHost::MenuOverlayRow> rows; std::uint64_t refresh=0; };
     std::optional<MenuOverlay> menu_overlay;  // #172: the host's menu, drawn over the image
+    std::string notice;std::uint64_t notice_until=0;  // #197: brief host note
+    void draw_notice() {
+        int output_w=0,output_h=0;
+        checked(SDL_GetRenderOutputSize(renderer,&output_w,&output_h),"query notice output size");
+        checked(SDL_SetRenderLogicalPresentation(renderer,0,0,SDL_LOGICAL_PRESENTATION_DISABLED),"notice presentation");
+        const int scale=std::max(1,std::min(output_w/320,output_h/240));
+        const float cell=8.0f*scale;
+        const SDL_FRect box{cell,cell,(static_cast<float>(notice.size())+2)*cell,2*cell};
+        checked(SDL_SetRenderDrawBlendMode(renderer,SDL_BLENDMODE_BLEND),"notice blend");
+        SDL_SetRenderDrawColor(renderer,0x0F,0x17,0x2A,220);SDL_RenderFillRect(renderer,&box);
+        SDL_SetRenderDrawColor(renderer,0xFA,0xCC,0x15,255);SDL_RenderRect(renderer,&box);
+        SDL_SetRenderScale(renderer,static_cast<float>(scale),static_cast<float>(scale));
+        SDL_RenderDebugText(renderer,(box.x+cell)/scale,(box.y+cell/2)/scale,notice.c_str());
+        SDL_SetRenderScale(renderer,1,1);
+    }
     void draw_menu_overlay() {
         auto& p=*this;
         const auto& title=menu_overlay->title;const auto& rows=menu_overlay->rows;const auto refresh=menu_overlay->refresh;
@@ -430,6 +445,7 @@ struct DesktopHost::Impl {
         if(shader_state)checked(SDL_SetGPURenderState(renderer,nullptr),"unbind display shader");
 #endif
         if(menu_overlay)draw_menu_overlay();
+        if(!notice.empty() && SDL_GetTicks()<notice_until)draw_notice();
     }
     void create_renderer(DisplayShader selected) {
         effect=selected;
@@ -742,6 +758,10 @@ void DesktopHost::present_menu_image(const VideoFrame& image) {
     p.menu_overlay.reset();
     p.image(image,nullptr);p.draw();
     checked(SDL_RenderPresent(p.renderer),"present menu");
+}
+void DesktopHost::show_notice(const std::string& text,unsigned milliseconds) {
+    if(text.size()>48 || milliseconds>10000)throw Fault("desktop notice text or duration out of range");
+    impl_->notice=text;impl_->notice_until=SDL_GetTicks()+milliseconds;
 }
 void DesktopHost::present_menu_overlay(const VideoFrame& background,const std::string& title,
                                        const std::vector<MenuOverlayRow>& rows,std::uint64_t refresh) {

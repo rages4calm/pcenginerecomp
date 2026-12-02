@@ -121,6 +121,7 @@ Abbreviations like `"LShift"` are refused.
   (2–16, default 4). Audio is muted and its queue cleared, then resumes in step.
 - `quick_save` and `quick_load` use one slot in `--quick-state-dir`.
 - `screenshot` writes a new PNG of the presented frame to `--screenshot-dir`.
+- `mark` records a playtest mark in `--marks-dir` without pausing (see below).
 - `menu` opens and closes the in-game settings menu (#172). While it is open the
   guest and audio pause with no catch-up afterwards, and all input drives the
   menu: arrows or the d-pad choose, left/right change a value, Enter, Space or
@@ -132,6 +133,36 @@ Declaring `quick_save` or `quick_load` without a quick-state directory, or
 `screenshot` without a screenshot directory, is refused at start-up. In a
 consumer `presentation` the directories and speed are `quick_state_dir`,
 `screenshot_dir` and `fast_forward_speed`.
+
+**Playtest marks and the residual log (#197).** These are for a long play
+session that looks for problems: the player presses `mark` wherever something
+looks wrong, and the session keeps a record of the code that still runs in the
+interpreter. Both are opt-in. Neither pauses play or changes the guest.
+
+- **`--marks-dir DIR`.** Each mark writes three things:
+  - `mark-N.pcec`, numbered and never overwritten. A later session continues
+    the numbering.
+  - `mark-N.png`, a screenshot (desktop builds only).
+  - One line in `marks.jsonl` with mark, frame, ticks, PC, all eight MPRs, Unix
+    time, the file names, and `wram`.
+
+  `--mark-watch ADDR` names WRAM bytes for `wram`, such as an area id or HP:
+  repeatable, up to 16, physical `1F0000`-`1F1FFF`. The window shows
+  `MARKED N` for two seconds.
+
+  A mark uses the quick-state encoding and identity. Copied over `quick.pcec`,
+  it loads with `quick_load` in the same build and recipe.
+- **`--residual-log PATH`.** The host records executed identities. It writes
+  the ones that ran in the interpreter as a `pce-code-capture-2` file, about
+  every 30 seconds and at exit. Native hits are omitted (written as 0), and
+  `retired_instructions` is the interpreted total, so the file validates and
+  composes like any extended capture. Each write replaces the previous file
+  only once it is complete, so a crash or forced kill keeps at most 30 seconds'
+  less. It can run beside `--code-capture`, which still writes its full file at
+  exit.
+
+In a consumer `presentation`, use `marks_dir`, `mark_watch` (a list of
+addresses) and `residual_log`.
 
 **Quick state.** The quick-state slot is a checkpoint, under its own identity
 context. It loads only in the same build and launch recipe, never as a
