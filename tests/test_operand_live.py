@@ -62,7 +62,6 @@ class OperandLiveTests(unittest.TestCase):
             'opcode disagrees with disc': [dict(pc=0x4003, opcode=0xA2)],
             'site is not a root': [dict(pc=0x4001, opcode=0x00)],
             'unsorted': [dict(pc=0x4003, opcode=0xA9), dict(pc=0x4000, opcode=0xB9)],
-            'control flow is not live-capable': [dict(pc=0x4007, opcode=0x80)],
             'bytes field': [dict(pc=0x4003, opcode=0xA9, data=[0x42])],
             'empty': [],
         }
@@ -169,6 +168,93 @@ target_link_libraries(live-probe PRIVATE pce-runtime ${{objects}})
                          '-DCMAKE_CXX_COMPILER='+consumer_compiler()],
                         ['cmake', '--build', str(self.root/'build'), '--target', 'live-probe', '--parallel', '2'],
                         [str(self.root/'build'/('live-probe.exe' if os.name == 'nt' else 'live-probe'))]):
+            result = subprocess.run(command, capture_output=True, text=True, timeout=300)
+            self.assertEqual(result.returncode, 0, result.stdout+result.stderr)
+
+
+# Control flow (#177 follow-up): live jumps and branches at logical $4000:
+#   $4000 JMP $4010     4C 10 40   live
+#   $4003 JSR $4020     20 20 40   live
+#   $4006 BNE +2        D0 02      live
+#   $4008 BBR0 $10,+2   0F 10 02   live
+#   $400B BSR +2        44 02      live
+#   $400D BRA $400D     80 FE      ordinary
+#   $400F RTS           60         (refused as a live site: no operand target)
+FLOW = bytes.fromhex('4c1040' '202040' 'd002' '0f1002' '4402' '80fe' '60')
+FLOW_LIVE = [dict(pc=0x4000, opcode=0x4C), dict(pc=0x4003, opcode=0x20), dict(pc=0x4006, opcode=0xD0),
+             dict(pc=0x4008, opcode=0x0F), dict(pc=0x400B, opcode=0x44)]
+
+
+class ControlFlowLiveTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+
+    def declare(self, directory, live):
+        global PROGRAM
+        saved, PROGRAM = PROGRAM, FLOW
+        try:
+            path, images, _ = authored(directory, live=live, roots=(0x4000, 0x4003, 0x4006, 0x4008, 0x400B, 0x400D, 0x400F))
+        finally:
+            PROGRAM = saved
+        return cd.declare(path, directory/'declared', **images), images
+
+    def test_direct_control_flow_is_live_capable_and_returns_refuse(self):
+        declared, _ = self.declare(self.root, FLOW_LIVE)
+        marked = sorted((row['pc'], row['data'][0]) for row in declared.instructions if row.get('operand_live'))
+        self.assertEqual(marked, [(0x4000, 0x4C), (0x4003, 0x20), (0x4006, 0xD0), (0x4008, 0x0F), (0x400B, 0x44)])
+        with tempfile.TemporaryDirectory() as other, self.assertRaises(ValueError):
+            self.declare(Path(other), FLOW_LIVE + [dict(pc=0x400F, opcode=0x60)])
+
+    def test_compiled_jumps_and_branches_follow_rewritten_operands(self):
+        declared, images = self.declare(self.root, FLOW_LIVE)
+        emit_declarations(declared.path, None, self.root/'module', source_images=images)
+        (self.root/'probe.cpp').write_text(r'''#include "pce/runtime.hpp"
+#include <iostream>
+#include <stdexcept>
+int main(){try{
+pce::Bus bus;bus.kind[0x80]=pce::BankKind::ram;bus.kind[0xF8]=pce::BankKind::ram;
+auto& m=*bus.bytes;const unsigned char program[]={0x4C,0x10,0x40,0x20,0x20,0x40,0xD0,0x02,0x0F,0x10,0x02,0x44,0x02,0x80,0xFE,0x60};
+for(unsigned i=0;i<sizeof program;++i)m[0x100000+i]=program[i];
+auto step=[&](unsigned pc,std::uint8_t p=0){pce::Cpu s;s.mpr={255,248,128,129,130,131,132,0};s.pc=pc;s.p=p;s.sp=0xFF;
+  auto exit=pce::generated_step(bus,s,1000000);return std::make_pair(exit,s);};
+auto need=[](bool ok,const char* why){if(!ok)throw std::runtime_error(why);};
+auto [e1,s1]=step(0x4000);need(e1==pce::Exit::executed&&s1.pc==0x4010&&s1.native_steps==1,"JMP disc target");
+m[0x100001]=0x30;m[0x100002]=0x41;
+auto [e2,s2]=step(0x4000);need(e2==pce::Exit::executed&&s2.pc==0x4130&&s2.native_steps==1&&s2.cycles==4,"JMP live target");
+m[0x100004]=0x00;m[0x100005]=0x50;
+auto [e3,s3]=step(0x4003);need(e3==pce::Exit::executed&&s3.pc==0x5000&&s3.sp==0xFD&&m[0x1F01FF]==0x40&&m[0x1F01FE]==0x05,"JSR live target and return");
+m[0x100007]=0x10;
+auto [e4,s4]=step(0x4006,0);need(e4==pce::Exit::executed&&s4.pc==0x4018&&s4.native_steps==1,"BNE live offset taken");
+m[0x100007]=0xF0;
+auto [e5,s5]=step(0x4006,0);need(e5==pce::Exit::executed&&s5.pc==0x3FF8,"BNE live negative offset");
+auto [e6,s6]=step(0x4006,0x02);need(e6==pce::Exit::executed&&s6.pc==0x4008,"BNE not taken");
+m[0x1F0010]=0x00;m[0x10000A]=0x20;
+auto [e7,s7]=step(0x4008);need(e7==pce::Exit::executed&&s7.pc==0x402B&&s7.native_steps==1,"BBR0 live offset taken");
+m[0x1F0011]=0x01;m[0x100009]=0x11;
+auto [e8,s8]=step(0x4008);need(e8==pce::Exit::executed&&s8.pc==0x400B,"BBR0 live zero-page byte not taken");
+m[0x10000C]=0x40;
+auto [e9,s9]=step(0x400B);need(e9==pce::Exit::executed&&s9.pc==0x404D&&s9.sp==0xFD,"BSR live offset");
+m[0x10000E]=0xFD;
+auto [ea,sa]=step(0x400D);need(ea==pce::Exit::miss&&sa.native_steps==0,"ordinary branch accepted a new offset");
+m[0x100000]=0x6C;
+auto [eb,sb]=step(0x4000);need(eb==pce::Exit::miss&&sb.native_steps==0,"rewritten opcode executed natively");
+std::cout<<"control-flow operand-live sites follow rewritten targets\n";
+}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
+''', encoding='utf-8')
+        (self.root/'CMakeLists.txt').write_text(f'''cmake_minimum_required(VERSION 3.20)
+project(ControlFlowLive LANGUAGES CXX)
+set(PCE_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(PCE_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
+add_subdirectory("{ROOT.as_posix()}" tool)
+pce_add_native_module(objects MODULE module/module.cpp MANIFEST module/module.json)
+add_executable(flow-probe probe.cpp)
+target_link_libraries(flow-probe PRIVATE pce-runtime ${{objects}})
+''', encoding='utf-8')
+        for command in (['cmake', '-S', str(self.root), '-B', str(self.root/'build'), '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release',
+                         '-DCMAKE_CXX_COMPILER='+consumer_compiler()],
+                        ['cmake', '--build', str(self.root/'build'), '--target', 'flow-probe', '--parallel', '2'],
+                        [str(self.root/'build'/('flow-probe.exe' if os.name == 'nt' else 'flow-probe'))]):
             result = subprocess.run(command, capture_output=True, text=True, timeout=300)
             self.assertEqual(result.returncode, 0, result.stdout+result.stderr)
 

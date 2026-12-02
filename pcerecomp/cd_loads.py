@@ -526,11 +526,11 @@ def _derive(document, images, store, analysis=None, resident=None):
                 root = dict(group=group['id'], pc=pc, mpr=list(group['mpr']), fetch=fetch)
                 report = instruction.report() | dict(mpr=tuple(group['mpr']))
                 if pc in live:
-                    from .emitter import LIVE_OPCODES
+                    from .emitter import LIVE_SITE_OPCODES
                     if instruction.data[0] != live[pc]:
                         raise ValueError('CD operand-live opcode disagrees with the authenticated disc byte')
-                    if instruction.data[0] not in LIVE_OPCODES:
-                        raise ValueError('Operand-live sites support data-access, ST0/ST1/ST2 and block-transfer opcodes')
+                    if instruction.data[0] not in LIVE_SITE_OPCODES:
+                        raise ValueError('Operand-live sites support data-access, ST0/ST1/ST2, block-transfer and direct control-flow opcodes')
                     root['operand_live'] = True
                     report['operand_live'] = True
                 roots.append(root)

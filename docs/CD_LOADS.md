@@ -88,10 +88,13 @@ list those roots as operand-live sites:
 Each site must be one of the group's roots (sorted, unique) and carries no
 operand bytes. Its opcode must equal the authenticated disc byte at that PC and
 be a load, store, ALU or compare in any addressing mode, an `ST0`/`ST1`/`ST2`
-immediate, or a block transfer. Control flow (branches, `JMP`, `JSR`) is not
-live-capable: a changed target is a dispatch question, and those variants stay
-observed identities. Sites require single-instruction roots, not an analysis
-policy.
+immediate, a block transfer, or direct control flow: `JMP abs`, `JSR`, `BSR`,
+the relative branches and `BBR`/`BBS`. A live jump or branch takes its target
+(and `BBR`/`BBS` its zero-page byte) from the operands read at run time; the
+next instruction is then found by the ordinary dispatch, like an indirect jump:
+native where the target is compiled, interpreted otherwise. Indirect `JMP`s and
+returns carry no operand target and stay excluded. Sites require
+single-instruction roots, not an analysis policy.
 
 Generated code keeps the normal guard: logical PC, all eight MPRs and the
 physical fetch address of every byte, and the opcode byte. Operand bytes the
