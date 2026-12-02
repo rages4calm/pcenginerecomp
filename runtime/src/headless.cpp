@@ -1533,7 +1533,7 @@ int main(int argc, char** argv) {
                 display_newest=(display_newest+1)%3;
                 auto& slot=display_frames[display_newest];
                 slot.snapshot.capture(bus,presentation_epoch);
-                slot.image.width=frame->width;slot.image.height=frame->height;
+                slot.image.width=frame->width;slot.image.height=frame->height;slot.image.pixel_scale=frame->pixel_scale;  // #176: shaders need it
                 slot.image.rgb.assign(frame->rgb.begin(),frame->rgb.end());
                 slot.stamp=stamp;
                 display_count=std::min(display_count+1,3u);
