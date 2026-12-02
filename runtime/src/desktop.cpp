@@ -39,6 +39,21 @@ struct DesktopHost::Impl {
     PresentClock present_clock;
     std::uint64_t render_average_ns=0;
     std::uint64_t present_cost_ns=0,deferred_vblank=0;
+    // Missed refreshes, counted exactly: refreshes that elapsed while display
+    // pacing ran unpaused, minus the ones handled by a present or a skip. The
+    // old count was predicted from vblank estimates and overcounted (presents
+    // plus missed exceeded the refresh rate). A pause ends the interval.
+    std::uint64_t refresh_active_ns=0,refresh_since_ns=0,refreshes_handled=0;
+    void refresh_handled(std::uint64_t now) {
+        if(refresh_since_ns && now>refresh_since_ns) {
+            refresh_active_ns+=now-refresh_since_ns;
+            ++refreshes_handled;
+        }
+        refresh_since_ns=now;
+        const auto period=present_clock.period_ns();
+        const auto elapsed=period ? refresh_active_ns/period:0;
+        stats.display_missed=elapsed>refreshes_handled ? elapsed-refreshes_handled:0;
+    }
     bool display_paced=false;
     // #162: a present may run only when the guest, after it, would be at most
     // kDisplayLagNs behind wall time. The pacer's late tolerance lets the next
@@ -699,7 +714,7 @@ void DesktopHost::set_effect_settings(const PresentationEffectSettings& settings
     }
 }
 PresentationEffectSettings DesktopHost::effect_settings() const {return impl_->effect_settings;}
-void DesktopHost::reset_pacing() {impl_->pacer.reset();impl_->present_clock.reset();}
+void DesktopHost::reset_pacing() {impl_->pacer.reset();impl_->present_clock.reset();impl_->refresh_since_ns=0;}
 bool DesktopHost::display_paced() const {return impl_->display_paced;}
 double DesktopHost::display_refresh_hz() const {return impl_->refresh_hz;}
 bool DesktopHost::display_present_due(std::uint64_t guest_ticks) {
@@ -747,7 +762,8 @@ void DesktopHost::present_display(const VideoFrame* frame,const PresentationStam
     if(p.deferred_vblank && (p.deferred_vblank==shown || p.deferred_vblank+period==shown) && p.stats.display_deferred) {
         --p.stats.display_deferred;p.deferred_vblank=0;
     }
-    p.stats.display_missed+=p.present_clock.presented(before,after);
+    p.present_clock.presented(before,after);
+    p.refresh_handled(after);
     p.stats.display_present_max_ns=std::max(p.stats.display_present_max_ns,after-before);
     ++p.stats.display_presents;
     ++(kind==DisplayPresent::interpolated ? p.stats.display_interpolated:
@@ -756,8 +772,10 @@ void DesktopHost::present_display(const VideoFrame* frame,const PresentationStam
 void DesktopHost::skip_display_refresh() {
     auto& p=*impl_;
     if(!p.display_paced)throw Fault("display refresh skip without display pacing");
-    p.present_clock.skip(SDL_GetTicksNS());
+    const auto now=SDL_GetTicksNS();
+    p.present_clock.skip(now);
     ++p.stats.display_repeated;
+    p.refresh_handled(now);
 }
 void DesktopHost::pace(std::uint64_t ticks,const std::function<void()>& display_present) {
     auto& p=*impl_;
