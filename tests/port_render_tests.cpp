@@ -4,6 +4,8 @@
 #include <array>
 #include <iostream>
 #include <limits>
+#include <span>
+#include <vector>
 
 namespace {
 unsigned checks=0;
@@ -169,7 +171,64 @@ void tile_checks() {
     require(cells==before_cells&&tiles==before_tiles,"Tile refusal controls changed source bytes");
 }
 }
+// sample_port_sprites on the guest screen's own viewport must agree with
+// render_snapshot's sprites; then the wide-view options.
+void sprite_checks() {
+    std::uint32_t seed=12345;
+    const auto next=[&]{seed=seed*1664525u+1013904223u;return seed>>8;};
+    // VCE colour index -> RGB is injective with palette[i]=i; invert it.
+    const auto level=[](std::uint8_t v){for(unsigned n=0;n<8;++n)if(n*255/7==v)return int(n);return -1;};
+    for(unsigned round=0;round<24;++round) {
+        pce::Vdc v;v.enabled=true;
+        for(auto& word:*v.vram)word=static_cast<std::uint16_t>(next());
+        v.reg[5]=64;v.reg[11]=31;v.reg[13]=223;v.reg[9]=round%3==2 ? 4:0;  // Some rounds use two-bit patterns.
+        std::array<std::uint16_t,256> satb{};
+        for(unsigned i=0;i<64;++i) {
+            satb[i*4]=static_cast<std::uint16_t>(40+next()%260);           // Y: some above and below the screen.
+            satb[i*4+1]=static_cast<std::uint16_t>(next()%320);            // X: some off the right edge.
+            satb[i*4+2]=static_cast<std::uint16_t>(next()&2047);
+            satb[i*4+3]=static_cast<std::uint16_t>(next()&0xB98F);         // Palette, priority, CGX, flips, CGY.
+        }
+        pce::Vce vce;vce.enabled=true;
+        for(unsigned i=0;i<512;++i)vce.palette[i]=static_cast<std::uint16_t>(i);
+        const auto snapshot=pce::render_snapshot(v,vce,satb);
+        const auto plane=pce::sample_port_sprites({.satb=satb,.vram=*v.vram,.width=snapshot.width,.height=snapshot.height,.mode=v.reg[9]});
+        bool same=true;
+        for(std::size_t i=0;i<plane.sprites.size();++i) {
+            const int r=level(snapshot.rgb[i*3]),g=level(snapshot.rgb[i*3+1]),b=level(snapshot.rgb[i*3+2]);
+            same&=(r>=0 && g>=0 && b>=0) && unsigned((g<<6)|(r<<3)|b)==plane.sprites[i];
+        }
+        require(same,"port sprite plane differs from render_snapshot on the guest viewport");
+    }
+    std::array<std::uint16_t,32768> vram{};
+    for(unsigned row=0;row<16;++row)vram[row]=0xFFFF;  // Pattern 0, plane 0: colour 1 everywhere.
+    const auto sprite=[](std::array<std::uint16_t,256>& satb,unsigned i,unsigned x,unsigned y,unsigned attr){
+        satb[i*4]=static_cast<std::uint16_t>(y);satb[i*4+1]=static_cast<std::uint16_t>(x);satb[i*4+2]=0;satb[i*4+3]=static_cast<std::uint16_t>(attr);
+    };
+    {   // A sprite parked at X 1020 shows left of the screen only with wrap_x.
+        std::array<std::uint16_t,256> satb{};sprite(satb,0,1020,64,0x82);
+        pce::PortSpriteView view{.satb=satb,.vram=vram,.width=64,.height=1,.x=-32};
+        require(pce::sample_port_sprites(view).sprites[0]==0,"sprite wrapped without wrap_x");
+        view.wrap_x=true;const auto wrapped=pce::sample_port_sprites(view);
+        // Left edge: 1020-32-1024 = -36, so screen columns -36..-21 -> output 0..11 (x=-32).
+        require(wrapped.sprites[0]==256+0x20+1 && wrapped.sprites[11]!=0 && wrapped.sprites[12]==0 && wrapped.front[0]==1,
+                "wrapped sprite position or attributes differ");
+    }
+    {   // Seventeen sprites on one line: the hardware drops the seventeenth; 0 lifts the limit.
+        std::array<std::uint16_t,256> satb{};
+        for(unsigned i=0;i<17;++i)sprite(satb,i,32+16*i,64,0);
+        pce::PortSpriteView view{.satb=satb,.vram=vram,.width=17*16,.height=1};
+        const auto hardware=pce::sample_port_sprites(view);
+        require(hardware.sprites[16*16]==0 && hardware.sprites[15*16]!=0 && hardware.limited_rows==std::vector<unsigned>{0},
+                "hardware line limit differs");
+        view.line_limit=0;const auto unlimited=pce::sample_port_sprites(view);
+        require(unlimited.sprites[16*16]!=0 && unlimited.limited_rows.empty(),"lifted line limit still dropped a sprite");
+    }
+    std::array<std::uint16_t,256> satb{};
+    refused([&]{pce::sample_port_sprites({.satb=std::span<const std::uint16_t>(satb).first(255),.vram=vram,.width=1,.height=1});},"short SATB admitted");
+    refused([&]{pce::sample_port_sprites({.satb=satb,.vram=vram,.width=0,.height=1});},"empty sprite view admitted");
+}
 int main() {
-    try{layer_checks();tile_checks();std::cout<<"Host port rendering checks passed: "<<checks<<'\n';return 0;}
+    try{layer_checks();tile_checks();sprite_checks();std::cout<<"Host port rendering checks passed: "<<checks<<'\n';return 0;}
     catch(const std::exception& error){std::cerr<<error.what()<<'\n';return 1;}
 }

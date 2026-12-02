@@ -55,6 +55,39 @@ are bounded to 1,024 cells per axis/one million cells; up to 65,536 complete 8×
 tiles are allowed. Invalid shapes, indices and colors fail explicitly. All source
 spans must remain immutable for the call.
 
+## Wider sprite planes
+
+`sample_port_sprites(PortSpriteView)` decodes sprites for any viewport,
+including one wider or taller than the guest screen. The port supplies the SATB
+(256 words) and VRAM (32,768 words) it captured, an output size, and the screen
+coordinate of the output's top-left pixel, which can be negative. SATB X 32 is
+screen column 0 and SATB Y 64 is display line 0.
+
+The decode is the hardware's, as `render_snapshot` uses it:
+
+- sizes, CGX/CGY pattern masks, flips, and MWR's two-bit pattern mode;
+- the first nontransparent sprite in SATB order owns a pixel, even when it is
+  behind the background.
+
+On the guest screen's own viewport, the output equals `render_snapshot`'s
+sprites; randomized tests check that.
+
+Two options are for wide views:
+
+- **`line_limit`** counts sprite cells per line in SATB order, as the hardware
+  does: a 32-wide sprite takes two, and one at the boundary keeps only its first
+  half. 16 reproduces the hardware; 0 lifts the limit, so sprites the hardware
+  would drop stay visible. `limited_rows` lists the output rows where the limit
+  dropped a cell.
+- **`wrap_x`** draws each sprite again 1,024 pixels to the left. SATB X is ten
+  bits, so a sprite parked at the far right of X space appears left of the
+  screen, where a wide view can show it.
+
+The result's `sprites` and `front` feed `PortLayerInput::sprites` and
+`sprite_front` directly. Pattern addresses past `$7FFF` are open bus on the
+hardware; here they read as transparent. Ports still own which frame's SATB and
+VRAM they capture. The helper never reads a live Bus.
+
 ## Frame-latched video state
 
 A port renderer often has to draw tiles and sprites that are not in the guest
