@@ -57,7 +57,40 @@ Each control affects presets that use that effect. `--shader-brightness` and
 zero saturation produces grayscale. Controls apply only with a shader preset.
 `DesktopOptions::shader_parameters` and `DesktopHost::set_shader_parameters()`
 expose the same validated percentages without creating another GPU device.
-Consumer `presentation` dictionaries accept the seven names without the prefix.
+Consumer `presentation` dictionaries accept the ten names without the prefix.
+
+### Monitor grade
+
+Three more controls adjust the picture like a monitor's menu:
+
+- **`--shader-contrast`**: 50 to 200 %, around mid-grey.
+- **`--shader-gamma`**: 50 to 200, as gamma × 100. Above 100 brightens the
+  midtones.
+- **`--shader-temperature`**: 4000 to 12000 K in 100 K steps. The white point
+  multiplies each channel by a blackbody approximation (Tanner Helland's curve
+  fit), normalised so the brightest channel is 1. 6500 K is neutral.
+
+They apply after brightness and saturation, in that order: contrast, gamma,
+temperature. The defaults (100, 100, 6500) leave the picture unchanged. Like
+the other controls, they need a shader preset.
+
+### Display palette
+
+`--display-palette FILE.pal` (presentation key `palette`) shows guest colours
+through a different 9-bit VCE palette. For example, use a composite palette
+generated from a measured VCE colour table, such as pce-devel's TG16_Palette.
+The file uses Mednafen's layout: 512 RGB triples indexed by the VCE colour
+`GGGRRRBBB`, 1536 bytes. A 3072-byte file's second (greyscale) half is ignored.
+No palette is bundled; supply your own file.
+
+The mapping happens only when frames are uploaded for display:
+
+- A displayed pixel whose channels are all standard levels `floor(n*255/7)`
+  maps back to exactly one VCE colour and takes the palette's entry.
+- Any other pixel is left as it is: greyscale mode, port-renderer blends,
+  effects.
+- Guest frames, `--frame-out` captures, checkpoints and reference comparisons
+  are unchanged.
 
 ### Dedither
 

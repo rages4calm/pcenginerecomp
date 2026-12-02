@@ -228,7 +228,7 @@ int main(int argc, char** argv) {
         std::cerr << "Desktop presentation: [--display-mode integer|square|4:3|16:9] [--display-filter nearest|linear] [--display-shader off|sharp|crt|smooth|lcd|mono|crt-mask] [--fullscreen on|off]\n";
         std::cerr << "Software presentation effects: [--display-softness 0..100] [--display-persistence 0..100]\n";
         std::cerr << "Cheats (#148, never qualification evidence): [--cheat NAME,freeze|once,ADDRESS,HEXBYTES|from:SOURCE:N] repeatable, up to 32; RAM only, written at completed frame boundaries."<<std::endl;
-        std::cerr << "Desktop controls: [--input-profile FILE] [--shader-scanline 0..100] [--shader-mask 0..100] [--shader-grid 0..100] [--shader-vignette 0..100] [--shader-brightness 0..200] [--shader-saturation 0..200] [--shader-dedither 0..100]\n";
+        std::cerr << "Desktop controls: [--input-profile FILE] [--shader-scanline 0..100] [--shader-mask 0..100] [--shader-grid 0..100] [--shader-vignette 0..100] [--shader-brightness 0..200] [--shader-saturation 0..200] [--shader-dedither 0..100] [--shader-contrast 50..200] [--shader-gamma 50..200] [--shader-temperature 4000..12000] [--display-palette FILE.pal]\n";
 #ifdef PCE_PORT_RENDERER
         std::cerr << "Port renderer: [--port-view guest|4:3|16:9|21:9|auto] [--port-setting NAME=INTEGER]... (up to 32) [--port-file NAME=PATH]... (up to 16); settings require a port view\n";
         std::cerr << "Display-paced presents: [--present-rate guest|display]; display presents every refresh (VSync), one guest frame behind, between frames when the renderer interpolates; requires a port view and pacing\n";
@@ -305,7 +305,8 @@ int main(int argc, char** argv) {
         const char* display_softness=nullptr;
         const char* display_persistence=nullptr;
         const char* input_profile=nullptr;
-        std::array<const char*,7> shader_controls{};
+        std::array<const char*,10> shader_controls{};
+        const char* display_palette_arg=nullptr;
 #ifdef PCE_PORT_RENDERER
         const char* port_view_arg=nullptr;
         pce::PortSettings port_settings;
@@ -422,6 +423,10 @@ int main(int argc, char** argv) {
             else if(name=="--shader-brightness" && !shader_controls[4]) shader_controls[4]=argv[option+1];
             else if(name=="--shader-saturation" && !shader_controls[5]) shader_controls[5]=argv[option+1];
             else if(name=="--shader-dedither" && !shader_controls[6]) shader_controls[6]=argv[option+1];
+            else if(name=="--shader-contrast" && !shader_controls[7]) shader_controls[7]=argv[option+1];
+            else if(name=="--shader-gamma" && !shader_controls[8]) shader_controls[8]=argv[option+1];
+            else if(name=="--shader-temperature" && !shader_controls[9]) shader_controls[9]=argv[option+1];
+            else if(name=="--display-palette" && !display_palette_arg) display_palette_arg=argv[option+1];
 #ifdef PCE_PORT_RENDERER
             else if(name=="--port-view" && !port_view_arg) port_view_arg=argv[option+1];
             else if(name=="--port-menu" && !port_menu_arg) port_menu_arg=argv[option+1];
@@ -741,14 +746,17 @@ int main(int argc, char** argv) {
             if(value>100)throw pce::Fault("display persistence percentage out of range");
             effect_settings.persistence=static_cast<unsigned>(value);
         }
-        const std::array<unsigned*,7> shader_values{&shader_parameters.scanline,&shader_parameters.mask,
+        const std::array<unsigned*,10> shader_values{&shader_parameters.scanline,&shader_parameters.mask,
             &shader_parameters.grid,&shader_parameters.vignette,&shader_parameters.brightness,&shader_parameters.saturation,
-            &shader_parameters.dedither};
+            &shader_parameters.dedither,&shader_parameters.contrast,&shader_parameters.gamma,&shader_parameters.temperature};
         for(unsigned n=0;n<shader_controls.size();++n)if(shader_controls[n]) {
             const auto value=number(shader_controls[n]);
-            if(value>(n<4 || n==6 ? 100u:200u))throw pce::Fault("shader percentage out of range");
+            if(value>(n==9 ? 12000u:n<4 || n==6 ? 100u:200u))throw pce::Fault("shader percentage out of range");
             *shader_values[n]=static_cast<unsigned>(value);
         }
+        if(!shader_parameters.valid())throw pce::Fault("shader contrast/gamma require 50..200 and temperature 4000..12000 K in 100 K steps");
+        std::optional<pce::DisplayPalette> display_palette;
+        if(display_palette_arg)display_palette=pce::load_display_palette(display_palette_arg);
         const bool fast_forward=unthrottled && std::string(unthrottled)=="on";
         const std::string present_rate=present_rate_arg ? present_rate_arg:"guest";
         if(present_rate!="guest" && present_rate!="display")throw pce::Fault("--present-rate requires guest or display");
@@ -1328,6 +1336,7 @@ int main(int argc, char** argv) {
             .input_profile=input_profile ? input_profile:"",
             .shader_parameters=shader_parameters,
             .effect_settings=effect_settings,
+            .display_palette=display_palette,
             .vsync=vsync_arg && std::string(vsync_arg)=="on",
             .display_paced=display_paced,
         });

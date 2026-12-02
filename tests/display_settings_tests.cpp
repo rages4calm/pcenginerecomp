@@ -1,7 +1,10 @@
 #include "pce/desktop.hpp"
 #include "pce/runtime.hpp"
 #include <SDL3/SDL.h>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
+#include <vector>
 
 namespace {
 unsigned checks=0;
@@ -34,6 +37,33 @@ int main() {
     for(auto member:{&pce::ShaderParameters::brightness,&pce::ShaderParameters::saturation}) {
         auto bounded=params;bounded.*member=200;require(bounded.valid(),"color boundary rejected");
         bounded.*member=201;require(!bounded.valid(),"color overflow admitted");
+    }
+    {   // Monitor grade bounds and the temperature tint.
+        auto graded=params;graded.contrast=50;graded.gamma=200;graded.temperature=4000;require(graded.valid(),"grade boundary rejected");
+        graded.contrast=49;require(!graded.valid(),"contrast underflow admitted");graded.contrast=201;require(!graded.valid(),"contrast overflow admitted");
+        graded.contrast=100;graded.gamma=49;require(!graded.valid(),"gamma underflow admitted");
+        graded.gamma=100;graded.temperature=12100;require(!graded.valid(),"temperature overflow admitted");
+        graded.temperature=6550;require(!graded.valid(),"temperature off the 100 K grid admitted");
+        const auto neutral=pce::ShaderParameters::temperature_tint(6500);
+        require(neutral==std::array<float,3>{1.0f,1.0f,1.0f},"6500 K is not neutral");
+        const auto warm=pce::ShaderParameters::temperature_tint(4000),cool=pce::ShaderParameters::temperature_tint(12000);
+        require(warm[0]==1.0f && warm[2]<warm[1] && warm[1]<1.0f,"4000 K is not warm");
+        require(cool[2]==1.0f && cool[0]<cool[1] && cool[1]<1.0f,"12000 K is not cool");
+    }
+    {   // Display palette: standard levels map through the table; anything else is untouched.
+        pce::DisplayPalette palette;
+        for(unsigned i=0;i<512;++i){palette.rgb[3*i]=static_cast<std::uint8_t>(i>>1);palette.rgb[3*i+1]=static_cast<std::uint8_t>(i&255);palette.rgb[3*i+2]=static_cast<std::uint8_t>(i>>8);}
+        // Colour $1FF (white) -> entry 511; colour $038 (red 7) -> 56; a port blend (100,100,100) stays.
+        pce::VideoFrame frame{3,1,{255,255,255,255,0,0,100,100,100}};
+        pce::apply_display_palette(palette,frame);
+        require(frame.rgb==std::vector<std::uint8_t>{255,255,1,28,56,0,100,100,100},"display palette mapping differs");
+        const auto path=std::filesystem::temp_directory_path()/"pce-display-palette-test.pal";
+        for(const auto size:{1536u,3072u,1535u}) {
+            {std::ofstream out(path,std::ios::binary);std::vector<char> bytes(size,7);out.write(bytes.data(),bytes.size());}
+            if(size==1535u)refuses([&]{pce::load_display_palette(path.string());});
+            else require(pce::load_display_palette(path.string()).rgb[1535]==7,"display palette file not read");
+        }
+        std::filesystem::remove(path);
     }
     params.brightness=201;
     refuses([&]{pce::DesktopHost invalid({.shader_parameters=params});});

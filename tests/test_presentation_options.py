@@ -45,8 +45,8 @@ class PresentationOptions(unittest.TestCase):
                 '--shader-grid', '26', '--shader-vignette', '8', '--shader-brightness', '200',
                 '--shader-saturation', '0', '--shader-dedither', '100', '--input-profile', str(profile.resolve())])
             for key in project.SHADER_CONTROLS:
-                over = 201 if key in ('brightness', 'saturation') else 101
-                for value in (-1, True, 2.5, '10', over):
+                low, high = project.SHADER_RANGES.get(key, (0, 100))
+                for value in (low - 1, True, 2.5, '10', high + 1):
                     with self.subTest(key=key, value=value), self.assertRaises(ValueError):
                         _presentation_args({'desktop': True}, {key: value})
             for value in (False, '', directory):
@@ -54,6 +54,21 @@ class PresentationOptions(unittest.TestCase):
                     _presentation_args({'desktop': True}, {'input_profile': value})
             with self.assertRaises(ValueError):
                 _presentation_args({'desktop': False}, {'brightness': 50})
+
+    def test_monitor_grade_and_display_palette(self):
+        self.assertEqual(_presentation_args({'desktop': True}, {'contrast': 50, 'gamma': 200, 'temperature': 4000}),
+                         ['--shader-contrast', '50', '--shader-gamma', '200', '--shader-temperature', '4000'])
+        with self.assertRaises(ValueError):
+            _presentation_args({'desktop': True}, {'temperature': 6550})
+        with tempfile.TemporaryDirectory() as directory:
+            palette = Path(directory)/'composite.pal'
+            palette.write_bytes(bytes(1536))
+            self.assertEqual(_presentation_args({'desktop': True}, {'palette': palette}),
+                             ['--display-palette', str(palette.resolve())])
+            palette.write_bytes(bytes(1535))
+            for value in (palette, '', directory):
+                with self.subTest(value=value), self.assertRaises(ValueError):
+                    _presentation_args({'desktop': True}, {'palette': value})
 
     def test_declared_cheats_become_host_flags(self):
         cheats = [dict(name='gold', mode='freeze', address=0x1F2D16, bytes=[0x0F, 0x27]),

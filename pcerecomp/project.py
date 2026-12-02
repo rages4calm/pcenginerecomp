@@ -21,8 +21,12 @@ from .abi import ABI
 MAX_WALL_SECONDS = 86400
 MAX_MODULE_MANIFEST_BYTES = 64 * 1024 * 1024
 DISPLAY_SHADERS = ("off", "sharp", "crt", "smooth", "lcd", "mono", "crt-mask")
-# Shader percentages: brightness and saturation run 0..200, the rest 0..100.
-SHADER_CONTROLS = ("scanline", "mask", "grid", "vignette", "brightness", "saturation", "dedither")
+# Shader controls and their ranges: effect strengths 0..100 %, brightness and
+# saturation 0..200 %, contrast and gamma 50..200, temperature 4000..12000 K.
+SHADER_CONTROLS = ("scanline", "mask", "grid", "vignette", "brightness", "saturation", "dedither",
+                   "contrast", "gamma", "temperature")
+SHADER_RANGES = {"brightness": (0, 200), "saturation": (0, 200), "contrast": (50, 200), "gamma": (50, 200),
+                 "temperature": (4000, 12000)}
 SOURCE_DIRS = ("pcerecomp", "runtime", "cmake")
 from .card_data import CARD_DATA_SIZE
 ASSETS = {"bios", "bram", "toc", "disc", "libchdr", "input_script", "cartridge", "card_data", "boot_state"}
@@ -1397,7 +1401,7 @@ def _presentation_args(built, presentation, *, renderer=False):
     if presentation is None:
         return []
     shader_keys = SHADER_CONTROLS
-    options = _table(presentation, set(), {"mode", "filter", "shader", "fullscreen", "scale", "input_profile", "softness", "persistence", "port_view", "port_settings", "port_files", "vsync", "present_rate", "menu_settings", "cheats", "quick_state_dir", "screenshot_dir", "fast_forward_speed", *shader_keys}, "presentation")
+    options = _table(presentation, set(), {"mode", "filter", "shader", "fullscreen", "scale", "input_profile", "softness", "persistence", "port_view", "port_settings", "port_files", "vsync", "present_rate", "menu_settings", "cheats", "quick_state_dir", "screenshot_dir", "fast_forward_speed", "palette", *shader_keys}, "presentation")
     if options and built.get("desktop") is not True:
         raise ValueError("Presentation options require a desktop consumer build")
     args = []
@@ -1441,8 +1445,11 @@ def _presentation_args(built, presentation, *, renderer=False):
         args += ["--window-scale", str(_integer(options["scale"], 1, 6, "window scale"))]
     for key in shader_keys:
         if key in options:
-            maximum = 200 if key in ('brightness', 'saturation') else 100
-            args += ['--shader-' + key, str(_integer(options[key], 0, maximum, 'shader ' + key))]
+            low, high = SHADER_RANGES.get(key, (0, 100))
+            value = _integer(options[key], low, high, 'shader ' + key)
+            if key == 'temperature' and value % 100:
+                raise ValueError('shader temperature uses 100 K steps')
+            args += ['--shader-' + key, str(value)]
     for key in ('softness', 'persistence'):
         if key in options:
             args += ['--display-' + key, str(_integer(options[key], 0, 100, 'display ' + key))]
@@ -1477,6 +1484,15 @@ def _presentation_args(built, presentation, *, renderer=False):
         if not path.is_file() or path.stat().st_size > 16384:
             raise ValueError('Input profile must be a file of at most 16 KiB')
         args += ['--input-profile', str(path)]
+    if 'palette' in options:
+        # A presentation-only Mednafen .pal (512 RGB triples, optional greyscale half).
+        value = options['palette']
+        if not isinstance(value, (str, Path)) or not str(value):
+            raise ValueError('Display palette requires a file path')
+        path = Path(value).resolve(strict=True)
+        if not path.is_file() or path.stat().st_size not in (1536, 3072):
+            raise ValueError('Display palette must be a 1536- or 3072-byte .pal file')
+        args += ['--display-palette', str(path)]
     return args
 
 
