@@ -425,6 +425,7 @@ def main(argv=None):
             cd.add_argument('--firmware-returns',nargs='?',const='',metavar='E06C,E09F,...',
                 help='System Card entries that return by RTS under the caller MPRs (hex); without a list, only entries the evidence shows return')
             cd.add_argument('--state-join',action='store_true',help='Merge states that agree on PC, MPRs, call frames and stack depth')
+            cd.add_argument('--vdc-immediate-stores',action='store_true',help='Continue past ST0/ST1/ST2 (VDC register stores change no CPU memory)')
         if name in ('declare-cd-loads','verify-cd-loads'):
             cd.add_argument('--evidence-history',type=Path,help='Admitted observation history whose executed identities prove returns and thunk banks')
     place = commands.add_parser('place-cd-sites', help='Add numeric fallback sites to the CD-load groups whose disc bytes hold them')
@@ -780,7 +781,7 @@ def run_command(args):
                                  disc=args.disc, toc=args.toc, libchdr=args.libchdr)
             print(json.dumps(report, indent=2))
         elif args.command in ('declare-cd-loads','verify-cd-loads','emit-cd-loads'):
-            from .cd_loads import declare,load,STATE_JOIN
+            from .cd_loads import declare,load,STATE_JOIN,VDC_IMMEDIATE_STORES
             images=dict(disc=args.disc,toc=args.toc)
             if args.libchdr is not None:images['libchdr']=args.libchdr
             if args.command=='declare-cd-loads':
@@ -792,7 +793,8 @@ def run_command(args):
                     jump_tables=None if args.jump_tables is None else json.loads(args.jump_tables.read_text(encoding='utf-8')),
                     firmware_returns=None if args.firmware_returns is None else
                         sorted({int(entry,16) for entry in args.firmware_returns.split(',') if entry.strip()}),
-                    state_join=None if not args.state_join else STATE_JOIN)
+                    state_join=None if not args.state_join else STATE_JOIN,
+                    vdc_stores=None if not args.vdc_immediate_stores else VDC_IMMEDIATE_STORES)
             else:admitted=load(args.declarations,images,evidence_history=getattr(args,'evidence_history',None))
             if args.command=='emit-cd-loads':
                 from .emitter import emit_declarations
