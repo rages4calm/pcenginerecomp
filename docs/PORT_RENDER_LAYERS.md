@@ -277,8 +277,12 @@ TCP `status` (under `host.desktop`) and the final report carry `display`:
 shown for the first time, the same image again), plus `between_renderer` and
 `present_max_ns`. `presents / guest_frames` is presents per guest frame.
 `missed` counts refreshes that got neither a present nor a skip (the host was
-busy past a due time): refreshes elapsed while running, minus those handled, so
-`presents + repeated + missed` equals the refresh rate times the running time. Where the time goes, as totals in nanoseconds: `frame_render_ns`
+busy past a due time): refreshes elapsed while running, minus those handled.
+`presents + repeated` can exceed the refresh rate: a present that returns before
+its vblank lets a second one queue the next refresh's image early, which keeps
+every refresh fed (forcing one present per refresh measured 75 -> 64 presents
+and 0 -> 8 missed a second). Read `missed` as a lower bound: it is 0 whenever
+every refresh got an image. Where the time goes, as totals in nanoseconds: `frame_render_ns`
 (render_desktop_frame), `between_ns` (the between-frames renderer), `upload_ns`
 (uploading and drawing each presented image) and `present_ns` (the present call,
 mostly the VSync wait). `lead_ns` is the schedule's current render lead,
@@ -353,5 +357,8 @@ current settings), `drawable` (display pixels, for choosing a crisp text
 scale), `refresh` (increments on every redraw, about 60 a second, for a
 blinking cursor), `title`, `items` (every item, the host's included:
 `kind`, `id`, `section`, `label`, `help`, `choices`, `min`, `max`, `value`,
-`value_text()`, `next_launch`, `changed_since_open`) and `selected`. Return
-`false` to fall back to the host's overlay.
+`value_text()`, `next_launch`, `changed_since_open`), `selected`, and `input`:
+the device the player last used on the menu (`keyboard`, `xbox`,
+`playstation`, `nintendo` or `gamepad`, from SDL's gamepad type) for button
+prompts. On Nintendo layouts confirm (south) is labelled B. Return `false` to
+fall back to the host's overlay, whose prompts follow the same device.

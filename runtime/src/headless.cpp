@@ -2132,7 +2132,8 @@ int main(int argc, char** argv) {
             const auto now=std::chrono::steady_clock::now();
             if(now-menu_drawn<std::chrono::milliseconds(16))return;
             menu_drawn=now;++menu_refresh;
-            const pce::DesktopMenuView view{menu_background,host.drawable_size(),menu_refresh,"Settings",menu.items,menu.selected};
+            const pce::DesktopMenuView view{menu_background,host.drawable_size(),menu_refresh,"Settings",menu.items,menu.selected,
+                                            host.menu_input()};
             if(const auto draw=pce::desktop_menu_renderer(); draw && draw(view,menu_image)) {
                 host.present_menu_image(menu_image);
                 return;

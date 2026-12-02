@@ -101,6 +101,18 @@ struct DesktopHost::Impl {
     std::vector<DesktopHotkey> hotkey_events;
     bool menu_mode=false;
     std::vector<DesktopMenuKey> menu_keys;
+    DesktopMenuInput menu_input=DesktopMenuInput::keyboard;
+    void note_pad(SDL_Gamepad* pad) {
+        if(!pad)return;
+        switch(SDL_GetGamepadType(pad)) {
+        case SDL_GAMEPAD_TYPE_XBOX360:case SDL_GAMEPAD_TYPE_XBOXONE:menu_input=DesktopMenuInput::xbox;break;
+        case SDL_GAMEPAD_TYPE_PS3:case SDL_GAMEPAD_TYPE_PS4:case SDL_GAMEPAD_TYPE_PS5:menu_input=DesktopMenuInput::playstation;break;
+        case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO:case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_LEFT:
+        case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_RIGHT:case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_PAIR:
+            menu_input=DesktopMenuInput::nintendo;break;
+        default:menu_input=DesktopMenuInput::gamepad;break;
+        }
+    }
     bool ff_key=false,ff_pad=false,modifier_down=false,combo_used=false;
     std::array<bool,34> control_down{};
     std::array<std::uint32_t,5> blocked_buttons{};  // Held through a load: masked until released.
@@ -205,7 +217,10 @@ struct DesktopHost::Impl {
             const bool now=pad && focused && control_pressed(pad,control);
             if(modifier && now) {
                 if(action==DesktopHotkey::fast_forward)fast=true;
-                else if(!control_down[control])hotkey_events.push_back(action);
+                else if(!control_down[control]) {
+                    if(action==DesktopHotkey::menu)note_pad(pad);
+                    hotkey_events.push_back(action);
+                }
                 combo_used=true;
             }
             control_down[control]=now;
@@ -359,7 +374,14 @@ struct DesktopHost::Impl {
     }
     y+=row*0.5f;
     if(help)text(x0+2*cell,y,0x94,0xA3,0xB8,help->substr(0,columns));
-    text(x0+2*cell,y0+panel_h-cell*1.75f,0x94,0xA3,0xB8,"Arrows: choose   Enter: select   Esc: back");
+    const char* prompt="Arrows: choose   Enter: select   Esc: back";
+    switch(p.menu_input) {
+    case DesktopMenuInput::keyboard:break;
+    case DesktopMenuInput::xbox:case DesktopMenuInput::gamepad:prompt="D-pad: choose   A: select   B: back";break;
+    case DesktopMenuInput::playstation:prompt="D-pad: choose   Cross: select   Circle: back";break;
+    case DesktopMenuInput::nintendo:prompt="D-pad: choose   B: select   A: back";break;
+    }
+    text(x0+2*cell,y0+panel_h-cell*1.75f,0x94,0xA3,0xB8,prompt);
     }
     void draw() {
         // Resize/expose/readback never clocks an effect. A geometry change
@@ -549,6 +571,7 @@ bool DesktopHost::poll() {
                 ++p.stats.gamepad_events;
                 if(p.menu_mode) {
                     if(event.type!=SDL_EVENT_GAMEPAD_BUTTON_DOWN || !p.focused)continue;
+                    p.note_pad(p.gamepads[slot]);
                     // The menu combination itself is a hotkey (handled by the combo poll).
                     if(static_cast<int>(slot)==p.hotkey_slot && (static_cast<int>(event.gbutton.button)==p.input.hotkeys.modifier ||
                        (event.gbutton.button<p.input.hotkeys.gamepad.size() && p.input.hotkeys.gamepad[event.gbutton.button]!=DesktopHotkey::none)))continue;
@@ -601,12 +624,14 @@ bool DesktopHost::poll() {
             if(key>=0 && key<SDL_SCANCODE_COUNT && p.input.hotkeys.keyboard[key]!=DesktopHotkey::none) {
                 // Hotkey keys are reserved from guest bindings by the profile.
                 const auto action=p.input.hotkeys.keyboard[key];
+                if(action==DesktopHotkey::menu && event.key.down)p.menu_input=DesktopMenuInput::keyboard;
                 if(action==DesktopHotkey::fast_forward)p.ff_key=event.key.down;
                 else if(event.key.down && !event.key.repeat)p.hotkey_events.push_back(action);
                 continue;
             }
             if(p.menu_mode) {
                 if(!event.key.down)continue;
+                p.menu_input=DesktopMenuInput::keyboard;
                 switch(key) {
                 case SDL_SCANCODE_UP:p.menu_keys.push_back(DesktopMenuKey::up);break;
                 case SDL_SCANCODE_DOWN:p.menu_keys.push_back(DesktopMenuKey::down);break;
@@ -689,6 +714,7 @@ void DesktopHost::set_menu_mode(bool on) {
     if(!on)block_held_input();
 }
 bool DesktopHost::menu_mode() const {return impl_->menu_mode;}
+DesktopMenuInput DesktopHost::menu_input() const {return impl_->menu_input;}
 std::vector<DesktopMenuKey> DesktopHost::take_menu_keys() {
     std::vector<DesktopMenuKey> keys;keys.swap(impl_->menu_keys);return keys;
 }
