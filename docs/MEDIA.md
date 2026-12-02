@@ -14,6 +14,17 @@ backslash separators normalize to `/`. Each referenced file must stay inside
 the CUE directory after resolution. Absolute paths, parent traversal, duplicate
 references and escaping links are rejected.
 
+`FILE ... WAVE` references a RIFF WAVE file holding CD audio.
+- It must be uncompressed PCM: 44.1 kHz, 16-bit, stereo.
+- The reader walks at most 64 chunks to find `fmt ` before `data`, and skips
+  others such as `LIST`.
+- The `data` chunk's samples are the track's 2352-byte sectors, little-endian,
+  exactly as in a BINARY file.
+- A WAVE FILE holds `AUDIO` tracks only. Its data must be whole sectors, and
+  any other sample format is refused.
+- FLAC, MP3, Ogg and other compressed FILE types are refused with an explicit
+  error.
+
 `INDEX 01` selects the stored track payload. Optional `INDEX 00` selects a
 stored pregap; `PREGAP` inserts virtual frames without consuming file bytes.
 Optional `POSTGAP` inserts virtual frames after the track's program payload,
