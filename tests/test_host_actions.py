@@ -1,4 +1,5 @@
 """Quick save/load host actions (#148) through the development port; authored sandbox only."""
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -65,10 +66,59 @@ class QuickStateTests(unittest.TestCase):
                 app.close()
             self.assertEqual(out.read_bytes(), second.read_bytes())
 
+    def test_marks_are_numbered_states_with_a_log_line_and_load_as_quick_states(self):
+        # #197: a mark saves mark-N.pcec and a marks.jsonl line without pausing.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp); marks = root/'marks'; marks.mkdir(); states = root/'states'; states.mkdir()
+            app = RunningSandbox(HEADLESS, root, memory_write=True, bios=True,
+                                 extra_options=['--marks-dir', str(marks), '--mark-watch', '1F0100',
+                                                '--quick-state-dir', str(states)])
+            try:
+                app.client.write_memory(0x1F0100, b'\x5A', b'\x00')
+                app.client.call('hotkey', action='mark'); app.client.advance(1)
+                app.client.write_memory(0x1F0100, b'\x6B', b'\x5A')
+                app.client.call('hotkey', action='mark'); app.client.advance(1)
+                actions = app.client.call('status')['host']['host_actions']
+                self.assertEqual((actions['marks'], actions['last_error']), (2, ''))
+                self.assertTrue((marks/'mark-1.pcec').is_file() and (marks/'mark-2.pcec').is_file())
+                lines = [json.loads(line) for line in (marks/'marks.jsonl').read_text().splitlines()]
+                self.assertEqual([(line['mark'], line['wram']['1F0100']) for line in lines], [(1, 0x5A), (2, 0x6B)])
+                self.assertEqual(len(lines[0]['mpr']), 8)
+                # A mark uses the quick-state identity: copied into the slot, it loads.
+                (states/'quick.pcec').write_bytes((marks/'mark-1.pcec').read_bytes())
+                app.client.call('hotkey', action='quick_load'); app.client.advance(1)
+                self.assertEqual(app.client.call('status')['host']['host_actions']['last_error'], '')
+                self.assertEqual(app.client.read_memory(0x1F0100, 1), b'\x5A')
+            finally:
+                app.close()
+            # A later session continues the numbering.
+            app = RunningSandbox(HEADLESS, root, memory_write=True, bios=True, extra_options=['--marks-dir', str(marks)])
+            try:
+                app.client.call('hotkey', action='mark'); app.client.advance(1)
+                self.assertTrue((marks/'mark-3.pcec').is_file())
+            finally:
+                app.close()
+
+    def test_residual_log_holds_interpreted_identities_while_running(self):
+        # #197: the log exists after a clean exit and composes like an extended capture.
+        from pcerecomp.capture import load_capture
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp); residual = root/'residual.jsonl'
+            app = RunningSandbox(HEADLESS, root, bios=True, extra_options=['--residual-log', str(residual)])
+            try:
+                app.client.advance(2)
+                app.client.call('quit')
+                app.process.wait(timeout=30)
+            finally:
+                app.close()
+            capture, _ = load_capture(residual)
+            self.assertGreater(len(capture['observations']), 0)
+            self.assertTrue(all(row['native_hits'] == 0 and row['interpreted_hits'] > 0 for row in capture['observations']))
+
     def test_misconfigured_or_unknown_actions_are_refused(self):
         with tempfile.TemporaryDirectory() as tmp:
             client = self.start(tmp)
-            for action in ('quick_save', 'quick_load', 'screenshot', 'rewind'):
+            for action in ('quick_save', 'quick_load', 'screenshot', 'mark', 'rewind'):
                 with self.subTest(action=action), self.assertRaises(DevError):
                     client.call('hotkey', action=action)
         with tempfile.TemporaryDirectory() as tmp:

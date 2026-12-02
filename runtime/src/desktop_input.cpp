@@ -142,6 +142,7 @@ struct Parser {
         if(name=="quick_load")return DesktopHotkey::quick_load;
         if(name=="screenshot")return DesktopHotkey::screenshot;
         if(name=="menu")return DesktopHotkey::menu;
+        if(name=="mark")return DesktopHotkey::mark;  // #197 playtest marks
         throw Fault("unknown desktop hotkey");
     }
     void hotkeys() {
