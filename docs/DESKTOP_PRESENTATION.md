@@ -28,6 +28,23 @@ within the development server's screenshot size limit.
 Capture composes the viewport at the drawable's current size, including when
 the window is hidden or its swapchain is between sizes.
 
+## Window icon
+
+`--window-icon FILE` sets the game window's title-bar and taskbar icon. The
+consumer `presentation` key is `window_icon`. Accepted files:
+
+- `.png` (SDL 3.4 or newer);
+- `.bmp`;
+- `.ico`, using its largest frame, whether that frame is PNG- or
+  BMP-encoded.
+
+The file is read once at start-up, up to 4 MiB. A file that cannot be read or
+decoded is refused before the window opens. Some platforms (Wayland, SDL's
+dummy driver) cannot show window icons; there the window keeps its default,
+because the icon never stops the game. `DesktopHost::window_icon_set()` reports
+whether the platform accepted it. This option does not change the executable
+file's own icon in Explorer.
+
 ## Confirm display changes
 
 F11 previews borderless fullscreen with a ten-second confirmation. Enter keeps

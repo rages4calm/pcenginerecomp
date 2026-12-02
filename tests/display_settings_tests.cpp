@@ -4,6 +4,8 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
+#include <string>
 #include <vector>
 
 namespace {
@@ -22,8 +24,69 @@ void key(pce::DesktopHost& host,bool down,bool repeat=false) {
     value.key.down=down;value.key.repeat=repeat;
     require(SDL_PushEvent(&value),"push confirmation key");
 }
+// #200: authored window icons in each accepted form open a hidden window;
+// malformed files are refused before any window exists.
+std::vector<std::uint8_t> read_all(const std::filesystem::path& path) {
+    std::ifstream in(path,std::ios::binary);return {std::istreambuf_iterator<char>(in),{}};
+}
+void write_all(const std::filesystem::path& path,const std::vector<std::uint8_t>& bytes) {
+    std::ofstream out(path,std::ios::binary);out.write(reinterpret_cast<const char*>(bytes.data()),static_cast<std::streamsize>(bytes.size()));
+}
+std::vector<std::uint8_t> ico(const std::vector<std::vector<std::uint8_t>>& frames,const std::vector<unsigned>& sizes) {
+    std::vector<std::uint8_t> out{0,0,1,0,static_cast<std::uint8_t>(frames.size()),0};
+    std::size_t offset=6+16*frames.size();
+    for(std::size_t i=0;i<frames.size();++i) {
+        const auto size=frames[i].size();
+        const std::uint8_t side=static_cast<std::uint8_t>(sizes[i]==256 ? 0:sizes[i]);
+        out.insert(out.end(),{side,side,0,0,1,0,32,0});
+        for(unsigned b=0;b<4;++b)out.push_back(static_cast<std::uint8_t>(size>>(8*b)));
+        for(unsigned b=0;b<4;++b)out.push_back(static_cast<std::uint8_t>(offset>>(8*b)));
+        offset+=size;
+    }
+    for(const auto& frame:frames)out.insert(out.end(),frame.begin(),frame.end());
+    return out;
+}
+void window_icons() {
+    const auto dir=std::filesystem::temp_directory_path()/"pce-window-icon-test";
+    std::filesystem::create_directories(dir);
+    SDL_Surface* surface=SDL_CreateSurface(16,16,SDL_PIXELFORMAT_ARGB8888);
+    require(surface!=nullptr,"create authored icon surface");
+    SDL_FillSurfaceRect(surface,nullptr,0xFFCC3300);
+    require(SDL_SaveBMP(surface,(dir/"icon.bmp").string().c_str()),"save authored BMP icon");
+#if SDL_VERSION_ATLEAST(3,4,0)
+    require(SDL_SavePNG(surface,(dir/"icon.png").string().c_str()),"save authored PNG icon");
+#endif
+    SDL_DestroySurface(surface);
+    // A 32-bit DIB frame: BITMAPINFOHEADER with doubled height, pixels, AND mask.
+    std::vector<std::uint8_t> dib(40);
+    const auto put=[&](std::size_t at,std::uint32_t value,unsigned bytes){for(unsigned b=0;b<bytes;++b)dib[at+b]=static_cast<std::uint8_t>(value>>(8*b));};
+    put(0,40,4);put(4,32,4);put(8,64,4);put(12,1,2);put(14,32,2);
+    for(unsigned i=0;i<32*32;++i)dib.insert(dib.end(),{0x00,0x33,0xCC,0xFF});
+    dib.insert(dib.end(),32*4,0);  // AND mask: 32 rows of 4 bytes.
+    write_all(dir/"dib.ico",ico({dib},{32}));
+    std::vector<std::string> accepted{(dir/"icon.bmp").string(),(dir/"dib.ico").string()};
+#if SDL_VERSION_ATLEAST(3,4,0)
+    write_all(dir/"png.ico",ico({read_all(dir/"icon.bmp"),read_all(dir/"icon.png")},{8,16}));  // Largest frame is the PNG.
+    accepted.push_back((dir/"icon.png").string());accepted.push_back((dir/"png.ico").string());
+#endif
+    for(const auto& path:accepted) {
+        pce::DesktopHost host({.hidden=true,.paced=false,.window_icon=path});
+        require(host.window_id()!=0,"window with an icon did not open");
+        // SDL's dummy driver cannot show icons; a real driver must accept it.
+        const char* driver=SDL_GetCurrentVideoDriver();
+        require(host.window_icon_set() || (driver && std::string(driver)=="dummy"),"platform refused the window icon");
+    }
+    write_all(dir/"junk.ico",{1,2,3,4,5,6,7,8});
+    write_all(dir/"short.ico",{0,0,1,0,2,0,32,32});
+    auto broken=ico({dib},{32});broken[6+12]=0xFF;broken[6+13]=0xFF;  // Frame offset past the end.
+    write_all(dir/"outside.ico",broken);
+    for(const char* name:{"junk.ico","short.ico","outside.ico","missing.png"})
+        refuses([&]{pce::DesktopHost bad({.hidden=true,.paced=false,.window_icon=(dir/name).string()});});
+    std::filesystem::remove_all(dir);
+}
 }
 int main() {
+    window_icons();
     pce::ShaderParameters params;
     require(params.valid(),"default shader settings invalid");
     const auto uniforms=params.uniforms();

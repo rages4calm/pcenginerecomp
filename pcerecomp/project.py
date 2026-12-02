@@ -1402,7 +1402,7 @@ def _presentation_args(built, presentation, *, renderer=False):
     if presentation is None:
         return []
     shader_keys = SHADER_CONTROLS
-    options = _table(presentation, set(), {"mode", "filter", "shader", "fullscreen", "scale", "input_profile", "softness", "persistence", "port_view", "port_settings", "port_files", "vsync", "present_rate", "menu_settings", "cheats", "quick_state_dir", "screenshot_dir", "fast_forward_speed", "palette", "marks_dir", "mark_watch", "residual_log", *shader_keys}, "presentation")
+    options = _table(presentation, set(), {"mode", "filter", "shader", "fullscreen", "scale", "input_profile", "softness", "persistence", "port_view", "port_settings", "port_files", "vsync", "present_rate", "menu_settings", "cheats", "quick_state_dir", "screenshot_dir", "fast_forward_speed", "palette", "marks_dir", "mark_watch", "residual_log", "window_icon", *shader_keys}, "presentation")
     if options and built.get("desktop") is not True:
         raise ValueError("Presentation options require a desktop consumer build")
     args = []
@@ -1467,6 +1467,15 @@ def _presentation_args(built, presentation, *, renderer=False):
             if not folder.is_dir():
                 raise ValueError(f'{key} requires an existing directory')
             args += [flag, str(folder)]
+    if 'window_icon' in options:
+        # #200: the window/taskbar icon (.png, .bmp or .ico; the largest .ico frame).
+        value = options['window_icon']
+        if not isinstance(value, (str, Path)) or not str(value):
+            raise ValueError('window_icon requires a file path')
+        path = Path(value).resolve(strict=True)
+        if not path.is_file() or path.suffix.lower() not in ('.png', '.bmp', '.ico') or path.stat().st_size > 4 * 1024 * 1024:
+            raise ValueError('window_icon must be a .png, .bmp or .ico file of at most 4 MiB')
+        args += ['--window-icon', str(path)]
     if 'mark_watch' in options:
         # #197: WRAM bytes logged with each mark (area, HP...), physical addresses.
         values = options['mark_watch']

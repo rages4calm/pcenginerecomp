@@ -115,6 +115,16 @@ class PresentationOptions(unittest.TestCase):
                 with self.subTest(bad=bad), self.assertRaises((ValueError, OSError)):
                     _presentation_args({'desktop': True}, bad)
 
+    def test_window_icon_becomes_a_host_flag(self):
+        with tempfile.TemporaryDirectory() as directory:
+            icon = Path(directory)/'game.ico'; icon.write_bytes(bytes([0, 0, 1, 0]))
+            self.assertEqual(_presentation_args({'desktop': True}, {'window_icon': icon}),
+                             ['--window-icon', str(icon.resolve())])
+            other = Path(directory)/'game.gif'; other.write_bytes(b'GIF89a')
+            for bad in (other, '', directory, Path(directory)/'missing.png'):
+                with self.subTest(bad=bad), self.assertRaises((ValueError, OSError)):
+                    _presentation_args({'desktop': True}, {'window_icon': bad})
+
     def test_existing_presentation_arguments_unchanged(self):
         self.assertEqual(_presentation_args({'desktop': True}, {
             'mode': 'square', 'filter': 'linear', 'shader': 'crt-mask', 'fullscreen': False, 'scale': 2}),

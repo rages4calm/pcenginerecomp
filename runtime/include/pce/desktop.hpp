@@ -33,6 +33,9 @@ struct DesktopOptions {
     std::string input_profile;
     ShaderParameters shader_parameters;
     PresentationEffectSettings effect_settings;
+    // #200: the window and taskbar icon, a .png, .bmp or .ico file (largest
+    // .ico frame). Empty keeps the platform default.
+    std::string window_icon;
     // Presentation-only VCE palette for displayed frames (never guest frames).
     std::optional<DisplayPalette> display_palette;
     // #154. vsync: presents wait for the display's vblank (no tearing); the
@@ -115,6 +118,8 @@ public:
     // A short note drawn over the picture (e.g. "MARKED 3") for a while; it
     // never pauses play or changes the guest image.
     void show_notice(const std::string& text, unsigned milliseconds=2000);
+    // #200: whether the platform accepted DesktopOptions::window_icon.
+    bool window_icon_set() const;
     struct MenuOverlayRow { std::string section, label, value, help; bool selected=false, next_launch=false, action=false, changed=false; };
     void present_menu_overlay(const VideoFrame& background, const std::string& title,
                               const std::vector<MenuOverlayRow>& rows, std::uint64_t refresh);
