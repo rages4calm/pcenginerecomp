@@ -276,8 +276,9 @@ TCP `status` (under `host.desktop`) and the final report carry `display`:
 `interpolated` / `latest` / `repeated` presents (between images, a frame's image
 shown for the first time, the same image again), plus `between_renderer` and
 `present_max_ns`. `presents / guest_frames` is presents per guest frame.
-`missed` counts refreshes that got no present at all (the host was busy past a
-due time). Where the time goes, as totals in nanoseconds: `frame_render_ns`
+`missed` counts refreshes that got neither a present nor a skip (the host was
+busy past a due time): refreshes elapsed while running, minus those handled, so
+`presents + repeated + missed` equals the refresh rate times the running time. Where the time goes, as totals in nanoseconds: `frame_render_ns`
 (render_desktop_frame), `between_ns` (the between-frames renderer), `upload_ns`
 (uploading and drawing each presented image) and `present_ns` (the present call,
 mostly the VSync wait). `lead_ns` is the schedule's current render lead,

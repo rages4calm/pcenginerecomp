@@ -61,8 +61,9 @@ struct DesktopStats {
     // first time, or the same image again.
     std::uint64_t display_presents=0, display_interpolated=0, display_latest=0, display_repeated=0;
     std::uint64_t display_present_max_ns=0;  // Longest present call (VSync wait included).
-    // Refreshes that got no present at all (the host was busy past a due
-    // time), and where a display present's time goes: uploading and drawing
+    // Refreshes that got no present and no skip (the host was busy past a due
+    // time): refreshes elapsed while running minus those handled, exactly.
+    // And where a display present's time goes: uploading and drawing
     // the image, and the present call itself (mostly the VSync wait).
     std::uint64_t display_missed=0, display_upload_ns=0, display_present_ns=0;
     std::uint64_t display_lead_ns=0;  // Current render lead of the schedule.
