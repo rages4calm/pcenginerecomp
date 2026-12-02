@@ -27,12 +27,12 @@ finished-port quality still depend on the game and the work done in its port.
 | **Native compilation** | Direct C++20 translations, 234 legal opcode encodings, bank-aware source guards, native-only and hybrid execution. |
 | **Code discovery** | Static analysis, executed-code capture, writable-code variants, live RAM/CD overlays, declared CD load maps, loader sweeps and native coverage reports. |
 | **Shared runtime** | VDC/VCE video, queued VRAM timing, interrupts, PSG/ADPCM/CDDA audio, two/six-button controllers, TurboTap and isolated BRAM saves. |
-| **Media and boot** | Supported HuCard mappings, Standard/Super System Card startup, and read-only ISO, BIN/CUE and CHD providers. |
-| **Port builds** | Pinned consumer projects, CMake integration, incremental builds, code sharing, package caching, interrupted-build recovery and Windows DLL packaging. |
-| **Presentation** | Square pixels, integer/fractional scaling, fullscreen, configurable shaders and reusable widescreen/ultrawide renderer hooks. |
-| **Controls** | Five-player keyboard/gamepad profiles, remapping and configurable deadzones. |
+| **Media and boot** | Supported HuCard mappings, Standard/Super System Card startup, native System Card routine replacements (card-data builds need no BIOS at run time), and read-only ISO, BIN/CUE (including WAVE audio tracks) and CHD providers. |
+| **Port builds** | Pinned consumer projects, CMake integration, incremental builds, code sharing, package caching, interrupted-build recovery, Windows DLL packaging, and player-side port kits that build from the player's own disc and BIOS. |
+| **Presentation** | Square pixels, integer/fractional scaling, fullscreen, configurable shaders with contrast/gamma/colour-temperature controls, optional display palettes, display-paced presents, an in-game settings menu, and reusable widescreen/ultrawide renderer and sprite helpers. |
+| **Controls** | Five-player keyboard/gamepad profiles, remapping, configurable deadzones, and hotkeys for quick save/load, screenshots, fast-forward, the menu and playtest marks. |
 | **Gameplay extensions** | Optional consumer-owned C++ adapters, structured initial settings, source-qualified events, transactional edits and checkpoint-bound state. |
-| **Development tools** | TCP input, screenshots and frame stepping, checkpoint/TAS replay, goal-directed beam search, batched isolated input branches, per-frame checks, request profiling, exact-build checkpoints, interpreter reference runs and bus traces. |
+| **Development tools** | TCP input, screenshots and frame stepping, checkpoint/TAS replay, goal-directed beam search, batched isolated input branches, per-frame checks, request profiling, exact-build checkpoints, interpreter reference runs, bus traces, first-divergence reports against a reference emulator, and [playtest mode](#playtest-your-port). |
 
 The compiler emits translated operations. The shared runtime supplies console
 video, audio, CD and timing services. Native-only execution stops at uncovered
@@ -224,6 +224,59 @@ captures, discovery results or declared code entries. It produces translated
 source and a pinned consumer descriptor. The [consumer interface](docs/CONSUMER.md)
 then builds and runs that project. Keep game-specific code and private inputs
 in your port's repository/workspace.
+
+## Playtest your port
+
+Playtest mode is for long play sessions that look for problems. Play the game
+normally. Press one button wherever something looks wrong. The session keeps a
+record of the code that still runs in the interpreter rather than natively. It
+is off by default. When enabled, it never pauses play or changes the game.
+
+**Turn it on** with host options, or with the same keys in a consumer
+`presentation` table:
+
+| Option | `presentation` key | What it does |
+| --- | --- | --- |
+| `--marks-dir DIR` | `marks_dir` | Where marks go (an existing folder) |
+| `--mark-watch 1F0012` | `mark_watch` (a list) | Optional WRAM bytes to note with each mark, such as an area id or HP. Up to 16. |
+| `--residual-log PATH` | `residual_log` | The interpreter-residual log file |
+
+Then bind the `mark` hotkey in the [input profile](docs/DESKTOP_INPUT.md), like
+any other hotkey:
+
+```json
+"hotkeys": {"keyboard": {"mark": ["B"]}, "gamepad": {"index": 0, "modifier": "back", "mark": "west"}}
+```
+
+On a gamepad, hold the modifier (here Back/Select) and press the button. A
+keyboard key bound to `mark` cannot also be a game control.
+
+**Each press of `mark`** writes three files and shows **MARKED N** in the corner
+for two seconds:
+
+- `mark-N.pcec`: a numbered save state. Marks are never overwritten, and a
+  later session continues the numbering.
+- `mark-N.png`: a screenshot.
+- One line in `marks.jsonl`: mark number, frame, PC, the eight MPRs, time and
+  the watched WRAM bytes.
+
+To return to a marked moment, copy `mark-N.pcec` over `quick.pcec` in the
+`--quick-state-dir` folder and use quick load. This works in the same build and
+launch recipe.
+
+**The residual log** lists every instruction that ran in the interpreter, with
+hit counts. It is rewritten about every 30 seconds and at exit, each time as a
+complete file, so a crash loses at most about 30 seconds of it. It is an
+[extended capture](docs/EXTENDED_CAPTURE.md), so the next build can take it
+directly:
+
+```sh
+python -m pcerecomp compose-history residual.jsonl --history-version 2 --baseline-history .local/history/base/history.json --out .local/history/next
+```
+
+Marks and the log hold game code and game state. Keep them private: attach the
+`marks.jsonl` lines and your description to bug reports, not the files
+themselves. [Details](docs/DESKTOP_INPUT.md)
 
 ## Desktop and development control
 
