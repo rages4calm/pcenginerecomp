@@ -424,6 +424,13 @@ def main(argv=None):
             cd.add_argument('--jump-tables',type=Path,help='JSON list of consumer-declared JMP (abs,X) dispatch tables (stack-value policies)')
         if name in ('declare-cd-loads','verify-cd-loads'):
             cd.add_argument('--evidence-history',type=Path,help='Admitted observation history whose executed identities prove returns and thunk banks')
+    place = commands.add_parser('place-cd-sites', help='Add numeric fallback sites to the CD-load groups whose disc bytes hold them')
+    place.add_argument('map', type=Path)
+    place.add_argument('sites', type=Path, help='JSON list of {pc, mpr, kind: root|operand_live, opcode}')
+    place.add_argument('--disc', required=True, type=Path)
+    place.add_argument('--toc', required=True, type=Path)
+    place.add_argument('--libchdr', type=Path)
+    place.add_argument('--out', required=True, type=Path)
     root_emit = commands.add_parser('emit-roots', help='Emit translated operations from declared roots and an optional observed history')
     root_emit.add_argument('declarations', type=Path)
     declaration_images(root_emit)
@@ -764,6 +771,11 @@ def run_command(args):
                 result=dict(format=admitted.format,sha256=admitted.sha256,epochs=len(admitted.source_metadata['epochs']),
                     identities=len(admitted.instructions),execution_evidence=False,emitted=False,compiled=False,executed=False)
             print(json.dumps(result,indent=2))
+        elif args.command == 'place-cd-sites':
+            from .cd_loads import place_sites
+            report = place_sites(args.map, json.loads(args.sites.read_text(encoding='utf-8')), args.out,
+                                 disc=args.disc, toc=args.toc, libchdr=args.libchdr)
+            print(json.dumps(report, indent=2))
         elif args.command in ('declare-cd-loads','verify-cd-loads','emit-cd-loads'):
             from .cd_loads import declare,load
             images=dict(disc=args.disc,toc=args.toc)
