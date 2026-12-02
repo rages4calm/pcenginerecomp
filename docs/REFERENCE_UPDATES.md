@@ -116,7 +116,7 @@ What came of it:
   led to `--shader-contrast/-gamma/-temperature` and a user-supplied
   `--display-palette` ([presentation](DESKTOP_PRESENTATION.md)).
 - **CUE audio.** Geargrafx's CUE audio formats led to `FILE ... WAVE` support.
-  FLAC still needs a decoder dependency, so it is refused explicitly for now.
+  FLAC is out of scope by owner decision; FLAC and other compressed FILE types are refused explicitly.
 - **First-divergence report.** deepeel's method for SNES replays led to
   `pcerecomp.trace_divergence` and a PCEHawk Lua producer
   ([TAS synchronization](TAS_SYNCHRONIZATION.md)).
