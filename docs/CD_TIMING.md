@@ -47,6 +47,35 @@ reference's fallback to its first geometry zone. `fixed` remains available
 for the wider supported TOC/address range. A valid media layout does not
 by itself certify a timing model for every possible address.
 
+### Hardware measurements and game requirements
+
+PCECD_seek's measurements (`measurements/seek_analysis.xlsx` at the pin
+above) were taken on re-capped original hardware, counted in 60 Hz VSYNCs.
+They include game cases whose behaviour depends on seek time, all reproducible
+on real hardware:
+
+| Game and scene | Seek | Requirement |
+|---|---|---|
+| Double Dragon II: press RUN at START (ADPCM stops early) | `$135A`→`$1366`, 12 sectors | at least 18 VSYNCs; hardware may be faster |
+| Downtown Nekketsu Monogatari: fast text, leave the bookstore (ADPCM continues past the message) | `$0BBA`→`$0C14`, 90 sectors | at least 7 VSYNCs; hardware is always more |
+| Super Darius: press RUN at START (CD music starts before ADPCM finishes) | `$0E92`→`$2A40`, 7,086 sectors | at least 27 VSYNCs for no overlap, 35 sounds natural; hardware is the same or higher |
+| Mugen Senshi Valis: opening cinema, schoolyard (audio/video desync) | `$801`→`$2E3E2`, an audio seek | the programmers expected almost exactly 104 VSYNCs; hardware varies a lot, and the desync happens on real hardware too |
+
+Hardware seek times vary between attempts by up to about a rotation, as the
+Valis note shows. This model is deterministic on purpose, so it does not
+reproduce that jitter. These rows are good regression routes for
+`--cd-timing gear-distance` in a private compatibility corpus. They are not
+public tests: the discs are retail media.
+
+The project's audio test (`seekaud_huc`) found that CD-DA playback starts
+roughly 200 ms after the seek is confirmed. This runtime uses a 224 ms
+playback delay (see below).
+
+Other models: mednafenPceDev's `seektime_pce.cpp` (GPL-2, behaviour only) is a
+fourth model. Its base is 6, 9, 17, 22 or 36 frames, chosen by distance
+(≤3 sectors, <7 sectors, then by track difference), plus 0.75 of a rotation
+(0.5 for the longest seeks) and a per-track term. It is not selected here.
+
 ## Command and head ordering
 
 READ `$08` samples the retained drive head before cancelling audio. Its first
