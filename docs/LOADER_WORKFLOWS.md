@@ -240,8 +240,11 @@ keeps those files in `consumer/` beside the profile; export copies them into
 the kit and fingerprints them in `KIT.json` with everything else. They are the
 port's own source and must not contain game bytes. Settings take the
 [menu fields](PORT_RENDER_LAYERS.md#in-game-menu). A recipe with a renderer is
-built as a desktop package, so setup then needs `--sdl3-dir` (the SDL3 SDK's
-CMake directory).
+built as a desktop package, so setup then needs `--sdl3-dir`: the SDL3 SDK
+folder itself (for example `SDL3-3.4.18/x86_64-w64-mingw32`), whose
+`lib/cmake/SDL3` package the build uses. A title adapter is compiled consumer
+code, so that build goes through the audited recoverable producer, with the
+kit's toolchain as its toolchain root and the SDL3 folder as its dependency.
 
 A title that boots from a boot state (`boot.mode = "card-data-boot"`, with
 `firmware_services`) declares both private inputs as derived slots:
@@ -262,6 +265,14 @@ the IPL hand-off, and checks the state names this System Card. Only then does
 it prepare and build the port with both derived files. The receipt records
 `card_data_boot` and `boot_capture_executed`. This is the one setup step that
 runs the guest; it captures no code.
+
+The player's boot state matches a developer's capture of the same System Card
+and disc in all guest state. Only the step counters differ (native,
+interpreted, block and RTI counts, and so the file digest), because the
+capture run interprets the System Card where a compiled build ran it natively.
+The card-data package itself takes no System Card roots: a card-data boot runs
+no card code (every routine it calls is a firmware service), so its module is
+the disc's map alone.
 
 Code built at run time in work RAM is not covered by either profile. In a
 hybrid package it is interpreted. Self-modified operands are covered through
