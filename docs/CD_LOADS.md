@@ -88,7 +88,8 @@ list those roots as operand-live sites:
 Each site must be one of the group's roots (sorted, unique) and carries no
 operand bytes. Its opcode must equal the authenticated disc byte at that PC and
 be a load, store, ALU or compare in any addressing mode, an `ST0`/`ST1`/`ST2`
-immediate, a block transfer, or direct control flow: `JMP abs`, `JSR`, `BSR`,
+immediate, a block transfer, a bit test (`BIT`, `TSB`, `TRB`, `TST`, whose mask
+and address are read live), or direct control flow: `JMP abs`, `JSR`, `BSR`,
 the relative branches and `BBR`/`BBS`. A live jump or branch takes its target
 (and `BBR`/`BBS` its zero-page byte) from the operands read at run time; the
 next instruction is then found by the ordinary dispatch, like an indirect jump:
