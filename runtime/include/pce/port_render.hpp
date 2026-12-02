@@ -71,4 +71,38 @@ struct PortViewport {
 // and 65536 8x8 tiles. Invalid indices, palette values or shapes throw Fault.
 std::vector<std::uint16_t> sample_port_tilemap(const PortTilemapView&,const PortViewport&);
 
+// Sprites for any viewport, including views wider or taller than the guest
+// screen. The port supplies the SATB (256 words) and VRAM (32768 words) it
+// captured; nothing is read from a live Bus. Screen coordinates follow the
+// hardware: SATB X 32 is screen column 0 and SATB Y 64 is display line 0.
+// The output feeds PortLayerInput::sprites / sprite_front directly. Pattern
+// addresses past $7FFF, open bus on the hardware, read as transparent here.
+struct PortSpriteView {
+    std::span<const std::uint16_t> satb{};
+    std::span<const std::uint16_t> vram{};
+    unsigned width=0, height=0;
+    // Screen coordinate of output pixel (0,0); negative for a view that
+    // extends left of or above the guest screen.
+    std::int32_t x=0, y=0;
+    // VDC register 9 (MWR); selects two-bit sprite patterns as the hardware does.
+    std::uint16_t mode=0;
+    // Sprite cells per line, counted in SATB order as the hardware counts them
+    // (a 32-wide sprite is two). 16 is the hardware; 0 lifts the limit, for
+    // wide views where the extra sprites would be off the original screen.
+    unsigned line_limit=16;
+    // SATB X is ten bits: with wrap_x a sprite also appears 1024 pixels to the
+    // left, so one parked at the far right of X space shows left of the screen.
+    bool wrap_x=false;
+};
+struct PortSpritePlane {
+    // First candidate at each pixel in SATB order: 0, or 256+palette*16+color.
+    std::vector<std::uint16_t> sprites;
+    // 1 where that sprite is in front of nontransparent background.
+    std::vector<std::uint8_t> front;
+    // Output rows on which the line limit dropped at least one sprite cell.
+    std::vector<unsigned> limited_rows;
+};
+// Up to 8192 per output axis / 16M output pixels. Invalid shapes throw Fault.
+PortSpritePlane sample_port_sprites(const PortSpriteView&);
+
 } // namespace pce

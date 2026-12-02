@@ -100,3 +100,80 @@ std::vector<std::uint16_t> sample_port_tilemap(const PortTilemapView& map,const 
     return output;
 }
 } // namespace pce
+
+namespace pce {
+PortSpritePlane sample_port_sprites(const PortSpriteView& view) {
+    if(view.satb.size()!=256)throw Fault("port sprite view requires 256 SATB words");
+    if(view.vram.size()!=32768)throw Fault("port sprite view requires 32768 VRAM words");
+    if(!view.width || !view.height || view.width>8192 || view.height>8192 ||
+       std::uint64_t(view.width)*view.height>16u*1024*1024)throw Fault("port sprite view extent out of range");
+    const auto count=std::size_t(view.width)*view.height;
+    PortSpritePlane plane{std::vector<std::uint16_t>(count,0),std::vector<std::uint8_t>(count,0),{}};
+    constexpr unsigned heights[]={16,32,64,64};
+    constexpr unsigned masks[]={1023,1021,1017,1017};
+    const bool two_bit=((view.mode>>2)&3)==1;
+    struct Cell { int left; unsigned line; unsigned palette; bool flip, front; };
+    std::vector<Cell> cells;
+    for(unsigned row=0;row<view.height;++row) {
+        // The hardware's per-line decode (as render_snapshot does it), for one
+        // screen line that may lie outside the original display.
+        const auto screen=std::int64_t(view.y)+row;
+        cells.clear();
+        bool limited=false;
+        const auto on_line=[&](unsigned i){
+            const auto top=std::int64_t(view.satb[i*4]&1023)-64;
+            return screen>=top && screen<top+heights[(view.satb[i*4+3]>>12)&3];
+        };
+        for(unsigned i=0;i<64;++i) {
+            if(!on_line(i))continue;
+            if(view.line_limit && cells.size()>=view.line_limit) {limited=true;break;}  // This sprite is dropped.
+            const auto attr=view.satb[i*4+3];
+            const auto height=heights[(attr>>12)&3];
+            const auto top=std::int64_t(view.satb[i*4]&1023)-64;
+            const bool wide=(attr&256)!=0;
+            auto line_in=static_cast<unsigned>(screen-top);
+            if(attr&0x8000)line_in=height-1-line_in;
+            const bool flip=(attr&0x800)!=0;
+            auto tile=(view.satb[i*4+2]>>1)&masks[(attr>>12)&3];
+            if(wide)tile&=1022;
+            const auto line=tile*64+(line_in/16)*128+(line_in&15)+(two_bit ? (view.satb[i*4+2]&1)*32:0);
+            const int left=static_cast<int>(view.satb[i*4+1]&1023)-32;
+            const auto palette=unsigned(attr&15)*16;
+            const bool front=(attr&128)!=0;
+            cells.push_back({left,line+(wide&&flip ? 64u:0u),palette,flip,front});
+            if(wide) {
+                // As on the hardware, the second half needs its own slot.
+                if(!view.line_limit || cells.size()<view.line_limit)
+                    cells.push_back({left+16,line+(flip ? 0u:64u),palette,flip,front});
+                else limited=true;
+            }
+        }
+        if(limited)plane.limited_rows.push_back(row);
+        for(const auto& cell:cells) {
+            for(const int shift_x:{0,-1024}) {
+                if(shift_x && !view.wrap_x)continue;
+                const auto start=std::int64_t(cell.left)+shift_x-view.x;
+                if(start>=std::int64_t(view.width) || start+16<=0)continue;
+                for(unsigned offset=0;offset<16;++offset) {
+                    const auto x=start+offset;
+                    if(x<0 || x>=std::int64_t(view.width))continue;
+                    const auto at=std::size_t(row)*view.width+std::size_t(x);
+                    if(plane.sprites[at])continue;  // A lower SATB index already owns this pixel.
+                    const unsigned shift=cell.flip ? offset:15-offset;
+                    unsigned color=0;
+                    for(unsigned p=0;p<(two_bit ? 2u:4u);++p) {
+                        // Addresses past $7FFF are open bus on the hardware; with
+                        // no live bus here they read as zero (transparent).
+                        const auto address=(cell.line+p*16)&65535;
+                        if(address<32768)color|=((view.vram[address]>>shift)&1)<<p;
+                    }
+                    if(!color)continue;
+                    plane.sprites[at]=static_cast<std::uint16_t>(256+cell.palette+color);
+                    plane.front[at]=cell.front;
+                }
+            }
+        }
+    }
+    return plane;
+}
+} // namespace pce
