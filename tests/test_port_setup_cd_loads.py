@@ -132,6 +132,94 @@ class CdLoadPortSetupTests(unittest.TestCase):
         self.assertEqual(manifest['declared_roots_format'], 'pce-declared-source-set-1')
         self.assertEqual(manifest['declared_instructions'], 300+4)
 
+    def card_boot(self):
+        """#177: card-data boot with the consumer's authored renderer and title adapter."""
+        profile = self.combined()
+        bios_sha = profile['assets']['bios'][0]
+        capture = dict(bootstrap=profile.pop('bootstrap'), route=[dict(frames=120, buttons=0), dict(frames=2, buttons=8)])
+        recipe = profile['recipe'];recipe.pop('bios')
+        recipe.update(module=dict(port_setup.CD_LOADS_MODULE), boot=dict(mode='card-data-boot', profile='super'),
+                      boot_state=dict(path='$boot_state'), card_data=dict(path='$card_data'),
+                      firmware_services=dict(card='super-3.0', services=['ex_getver']),
+                      port_renderer=dict(source='consumer/renderer/render.cpp', headers=['consumer/renderer/view.hpp'],
+                                         settings=dict(hd=dict(min=0, max=1, default=1, label='HD frame', choices=['Off', 'On'])),
+                                         files=['hd_pack']),
+                      title_adapter=dict(source='consumer/adapter/adapter.cpp', manifest='consumer/adapter/adapter.json'))
+        profile['boot_capture'] = capture
+        self.assertEqual(profile['assets']['bios'], [bios_sha])
+        for relative, text in (('renderer/render.cpp', '// authored renderer\n'), ('renderer/view.hpp', '#pragma once\n'),
+                               ('adapter/adapter.cpp', '// authored adapter\n'), ('adapter/adapter.json', '{}\n')):
+            path = self.root/'consumer'/relative;path.parent.mkdir(parents=True, exist_ok=True);path.write_text(text, encoding='utf-8')
+        return profile
+
+    def test_card_data_profile_carries_consumer_sources_and_a_boot_capture(self):
+        profile = self.card_boot()
+        self.assertEqual(port_setup.profile(profile), profile)
+        for mutate in (lambda p: p['recipe']['port_renderer'].update(source='renderer/render.cpp'),
+                       lambda p: p['recipe']['port_renderer'].update(source='consumer/../x.cpp'),
+                       lambda p: p['recipe']['port_renderer'].update(source='consumer/renderer/render.bin'),
+                       lambda p: p['recipe']['title_adapter'].pop('manifest'),
+                       lambda p: p['recipe']['port_renderer']['settings']['hd'].update(default=3),
+                       lambda p: p['recipe'].update(bios=dict(path='$bios')),
+                       lambda p: p['recipe'].update(boot_state=dict(path='mine.bin')),
+                       lambda p: p['recipe'].pop('card_data'),
+                       lambda p: p['recipe'].pop('firmware_services'),
+                       lambda p: p.pop('boot_capture'),
+                       lambda p: p['boot_capture']['route'][0].update(frames=0),
+                       lambda p: p['boot_capture']['route'][0].update(writes=[]),
+                       lambda p: p['boot_capture']['bootstrap']['image'].update(profile='standard'),
+                       lambda p: p['boot_capture'].update(bootstrap=dict(p['boot_capture']['bootstrap'], image=dict(
+                           p['boot_capture']['bootstrap']['image'], sha256='0'*64)))):
+            with self.subTest(mutate=mutate), self.assertRaises(ValueError):
+                bad = copy.deepcopy(profile);mutate(bad);port_setup.profile(bad)
+        # A boot capture belongs only to card-data boot.
+        other = copy.deepcopy(self.profile);other['boot_capture'] = profile['boot_capture']
+        with self.assertRaises(ValueError):
+            port_setup.profile(other)
+
+    def test_export_ships_consumer_sources_and_setup_derives_the_boot_inputs(self):
+        profile = self.card_boot();path = self.write_profile(profile)
+        kit = self.root/'.local'/'kit';kit.parent.mkdir()
+        with patch.object(port_setup, '_path', lambda p: Path(p).absolute()), \
+                patch.object(project, 'source_identity', return_value=dict(revision='0'*40, source_sha256='1'*64, source_files=1)), \
+                patch.object(port_setup, 'verify_kit', return_value=dict(passed=True)):
+            port_setup.export_kit(path, kit)
+        self.assertEqual((kit/'consumer/renderer/render.cpp').read_text(encoding='utf-8'), '// authored renderer\n')
+        self.assertTrue((kit/'consumer/adapter/adapter.json').is_file())
+        manifest = json.loads((kit/'KIT.json').read_text(encoding='utf-8'))
+        self.assertIn('consumer/renderer/view.hpp', manifest['files'])
+        # Setup: card data from the player's System Card, the boot state from a run
+        # of it, consumer sources read from the kit, and a desktop build with SDL3.
+        seen = {}
+        def capture(options, recipe, assets, output, args):
+            seen['args'] = list(args);state = output/'boot-state.bin';state.write_bytes(b'state');return state
+        def prepared(spec, out):
+            seen['recipe'] = tomllib.loads(Path(spec).read_text(encoding='utf-8'))
+            (Path(out)/'module').mkdir(parents=True)
+            for name in ('module.cpp', 'module.json'):(Path(out)/'module'/name).write_text('{}', encoding='utf-8')
+            return dict(prepared=True)
+        def build(descriptor, build_dir, **options):
+            seen['desktop'] = options.get('desktop');return dict(built=False)
+        @contextmanager
+        def environment(root):yield ['-DCMAKE_CXX_COMPILER=c']
+        images = {key: self.images[key] for key in ('bios', 'disc', 'toc')}
+        with patch.object(port_setup, 'compiler_environment', environment), patch.object(project, 'build', build), \
+                patch.object(prepare, 'prepare_project', prepared), patch.object(port_setup, '_boot_capture', capture), \
+                patch.dict('pcerecomp.card_data.VERIFIED_CARDS', {'super-3.0': profile['assets']['bios'][0]}):
+            with self.assertRaisesRegex(ValueError, 'SDL3'):
+                port_setup.setup_port(kit/'profile.json', images, self.root/'no-sdl', self.root/'toolchain')
+            result = port_setup.setup_port(kit/'profile.json', images, self.root/'player', self.root/'toolchain',
+                                           sdl3_dir=self.root/'sdl3')
+        recipe = seen['recipe']
+        self.assertTrue(result['card_data_boot'] and result['boot_capture_executed'] and result['desktop'])
+        self.assertTrue(seen['desktop'])
+        self.assertIn('-DSDL3_DIR='+str((self.root/'sdl3').absolute()), seen['args'])
+        self.assertEqual(Path(recipe['boot_state']['path']), self.root/'player'/'boot-state.bin')
+        self.assertEqual(Path(recipe['card_data']['path']).read_bytes()[:300], bytes([0xEA])*300)
+        self.assertEqual(Path(recipe['port_renderer']['source']), (kit/'consumer/renderer/render.cpp').absolute())
+        self.assertEqual(Path(recipe['title_adapter']['manifest']), (kit/'consumer/adapter/adapter.json').absolute())
+        self.assertNotIn('bios', recipe)
+
     def test_unrecognized_player_media_writes_nothing(self):
         other = self.root/'other.iso';other.write_bytes(self.images['disc'].read_bytes()+bytes(2048))
         with self.no_compiler(), self.assertRaisesRegex(ValueError, 'Unrecognized disc'):

@@ -220,6 +220,49 @@ from the disc, writes the boot roots, and composes both into one
 compiling. The receipt records `boot_roots: true`, and the digests stay
 deterministic.
 
+#### The port's own code and a card-data boot (#177)
+
+A kit can carry the consumer's authored code, so a player's build gets the
+same renderer, menu and title adapter as the developer's:
+
+```json
+"recipe": {
+  "port_renderer": {"source": "consumer/renderer/render.cpp",
+                    "headers": ["consumer/renderer/view.hpp"],
+                    "settings": {"hd": {"min": 0, "max": 1, "default": 1, "label": "HD frame"}},
+                    "files": ["hd_pack"]},
+  "title_adapter": {"source": "consumer/adapter/adapter.cpp", "manifest": "consumer/adapter/adapter.json"}
+}
+```
+
+Paths are kit paths under `consumer/` (C++ and JSON files only). The author
+keeps those files in `consumer/` beside the profile; export copies them into
+the kit and fingerprints them in `KIT.json` with everything else. They are the
+port's own source and must not contain game bytes. Settings take the
+[menu fields](PORT_RENDER_LAYERS.md#in-game-menu). A recipe with a renderer is
+built as a desktop package, so setup then needs `--sdl3-dir` (the SDL3 SDK's
+CMake directory).
+
+A title that boots from a boot state (`boot.mode = "card-data-boot"`, with
+`firmware_services`) declares both private inputs as derived slots:
+`"boot_state": {"path": "$boot_state"}` and `"card_data": {"path": "$card_data"}`.
+The player supplies their System Card as the `bios` asset (not a recipe
+input), and the profile adds `boot_capture`:
+
+```json
+"boot_capture": {"bootstrap": { /* pce-declared-boot-roots-1 for that System Card */ },
+                 "route": [{"frames": 120, "buttons": 0}, {"frames": 2, "buttons": 8}]}
+```
+
+Setup then extracts the card data from the player's System Card
+([card_data](FIRMWARE_SERVICES.md)), builds a small hybrid System Card boot from
+the boot roots with the player's disc, runs it along the route (frames 1–600
+per segment, buttons as a joypad mask) until the host writes the boot state at
+the IPL hand-off, and checks the state names this System Card. Only then does
+it prepare and build the port with both derived files. The receipt records
+`card_data_boot` and `boot_capture_executed`. This is the one setup step that
+runs the guest; it captures no code.
+
 Code built at run time in work RAM is not covered by either profile. In a
 hybrid package it is interpreted. Self-modified operands are covered through
 [operand-live sites](CD_LOADS.md#operand-live-sites) in the map. Profiles may

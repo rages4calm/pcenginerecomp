@@ -21,6 +21,12 @@ PROFILE_MAX_BYTES=64*1024*1024
 CD_LOADS_MODULE={'kind':'cd-loads','path':'cd-loads/roots.json'}
 SOURCE_SET_MODULE={'kind':'declared','path':'sources/roots.json'}
 CD_LOAD_MAP='cd-load-map.json'
+# #177: the consumer's own authored code ships in the kit under this folder,
+# hash-bound like the SDK. It is the port's source, never game bytes.
+CONSUMER_DIR='consumer'
+CONSUMER_SUFFIXES=('.cpp','.cc','.cxx','.h','.hpp','.hh','.hxx','.inc','.json')
+# Card-data boot (#129): both inputs are produced on the player's own PC by setup.
+DERIVED={'boot_state':'$boot_state','card_data':'$card_data'}
 # Field names that carry instruction or capture bytes in toolkit documents. A
 # profile is numbers and hashes only; the declared route's bounded RAM edits
 # are its one byte-valued field and are checked separately.
@@ -35,19 +41,52 @@ def _numbers_only(value,where='profile'):
     elif type(value) is list:
         for item in value:_numbers_only(item,where)
 
+def _consumer_paths(spec):
+    """Kit-relative consumer source paths in a recipe's renderer and title adapter (#177)."""
+    paths=[]
+    def take(value):
+        if type(value) is not str or not value.startswith(CONSUMER_DIR+'/') or '\\' in value or '..' in PurePosixPath(value).parts:
+            raise ValueError('Consumer sources are kit paths under '+CONSUMER_DIR+'/')
+        if PurePosixPath(value).suffix.lower() not in CONSUMER_SUFFIXES:raise ValueError('Consumer sources are C++ or JSON files')
+        paths.append(value)
+    if 'port_renderer' in spec:
+        entry=spec['port_renderer'];project._table(entry,{'source'},{'headers','settings','files'},name='kit port renderer')
+        take(entry['source'])
+        for header in entry.get('headers',[]):take(header)
+        from .port_renderer import declaration
+        declaration(entry)
+    if 'title_adapter' in spec:
+        entry=spec['title_adapter'];project._table(entry,{'source','manifest'},{'headers'},name='kit title adapter')
+        for key in ('source','manifest'):take(entry[key])
+        for header in entry.get('headers',[]):take(header)
+    if len(set(paths))!=len(paths):raise ValueError('Duplicate consumer source path')
+    return paths
+
 def _recipe(spec,names,module):
-    project._table(spec,{'schema','format','name','module','runtime','limits'},{'boot','payload'}|project.ASSETS,name='setup recipe')
+    project._table(spec,{'schema','format','name','module','runtime','limits'},
+                   {'boot','payload','port_renderer','title_adapter','firmware_services',*DERIVED}|project.ASSETS,name='setup recipe')
+    card_boot=spec.get('boot',{}).get('mode')=='card-data-boot'
+    if card_boot:
+        # The player's System Card feeds the derived card data and boot state; it is not a run input.
+        if 'bios' not in names or 'bios' in spec:raise ValueError('Card-data setup takes the player\'s System Card as an asset, not a recipe input')
+        if 'firmware_services' not in spec:raise ValueError('Card-data setup requires firmware services')
+        for key,placeholder in DERIVED.items():
+            if spec.get(key)!={'path':placeholder}:raise ValueError('Card-data setup derives '+key+' on the player\'s PC')
+        project.validate_firmware_services(spec)
+    elif set(DERIVED)&spec.keys():raise ValueError('Derived boot inputs require card-data boot')
+    _consumer_paths(spec)
     if type(spec['name']) is not str or not 1<=len(spec['name'])<=64 or any(c not in 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_' for c in spec['name']):raise ValueError('Portable setup name required')
     if spec.get('module')!=module:raise ValueError('Setup bootstrap must use its owned numeric declaration')
     if 'sdk' in spec:raise ValueError('Kit uses the exact exported SDK pin')
     if type(names) is not dict or not names or set(names)-{'bios','disc','libchdr','cartridge','payload','toc'}:raise ValueError('Explicit setup asset slots required; persistent owner saves excluded')
     for key,hashes in names.items():
-        if key not in spec or type(spec[key]) is not dict or spec[key].get('path')!='$'+key:raise ValueError('Recipe paths must be asset placeholders')
+        if card_boot and key=='bios':pass
+        elif key not in spec or type(spec[key]) is not dict or spec[key].get('path')!='$'+key:raise ValueError('Recipe paths must be asset placeholders')
         if type(hashes) is not list or not 1<=len(hashes)<=32:raise ValueError('Setup asset requires1..32known SHA256 values')
         for sha in hashes:_digest(sha)
     # No secondary recipe file may smuggle a path to private media or captures.
     for key,table in spec.items():
-        if key not in ('module',*names) and type(table) is dict and 'path' in table:raise ValueError('Unbound setup recipe path')
+        if key not in ('module',*names,*DERIVED) and type(table) is dict and 'path' in table:raise ValueError('Unbound setup recipe path')
 
 def _bootstrap(bootstrap,names,max_roots=256):
     from .capture import integer
@@ -80,7 +119,7 @@ def _bootstrap(bootstrap,names,max_roots=256):
 def _cd_loads_profile(value):
     """Numeric CD-load map: the player's own disc supplies every byte, no discovery runs."""
     from .cd_loads import _map
-    if type(value) is not dict or not {'format','schema','recipe','cd_loads','assets'}<=set(value)<={'format','schema','recipe','cd_loads','assets','bootstrap'}:
+    if type(value) is not dict or not {'format','schema','recipe','cd_loads','assets'}<=set(value)<={'format','schema','recipe','cd_loads','assets','bootstrap','boot_capture'}:
         raise ValueError('Invalid CD load setup profile fields')
     if value['format']!=FORMAT or type(value['schema']) is not int or value['schema']!=1:raise ValueError('Unsupported setup profile')
     if type(value['recipe']) is not dict:raise ValueError('Setup requires an explicit recipe')
@@ -96,6 +135,25 @@ def _cd_loads_profile(value):
                 or boot.get('mode')!='system-card-reset' or image['profile']!=boot.get('profile')
                 or image['sha256'] not in names.get('bios',[])):
             raise ValueError('Combined CD setup requires System Card boot roots for a known BIOS on its reset boot')
+    card_boot=value['recipe'].get('boot',{}).get('mode')=='card-data-boot'
+    if card_boot!=('boot_capture' in value) or (card_boot and combined):
+        raise ValueError('Card-data setup requires boot_capture (and no combined bootstrap); other boots refuse it')
+    if card_boot:
+        # #177: System Card boot roots and a button route, run on the player's PC
+        # to the IPL hand-off, where the boot state is written.
+        capture=value['boot_capture'];_fields(capture,{'bootstrap','route'},'boot capture')
+        from .declarations import MAX_ROOTS
+        _bootstrap(capture['bootstrap'],names,MAX_ROOTS)
+        image=capture['bootstrap']['image']
+        if (capture['bootstrap']['format']!='pce-declared-boot-roots-1' or image.get('kind')!='system-card'
+                or image['profile']!=value['recipe']['boot'].get('profile') or image['sha256'] not in names['bios']):
+            raise ValueError('Boot capture requires System Card boot roots for a known BIOS of the boot profile')
+        from .capture import integer
+        route=capture['route']
+        if type(route) is not list or not 1<=len(route)<=256:raise ValueError('Boot capture needs a finite button route')
+        for segment in route:
+            _fields(segment,{'frames','buttons'},'boot capture segment')
+            integer(segment['frames'],600,'boot capture frames',1);integer(segment['buttons'],4095,'boot capture buttons')
     if not {'disc','toc'}<=set(names) or 'cartridge' in names:raise ValueError('CD load setup requires disc and TOC slots and excludes cartridges')
     section=value['cd_loads'];_fields(section,{'map'},'CD load setup')
     media=_map(section['map'])['media']
@@ -170,6 +228,12 @@ def export_kit(profile_path,output,*,toolchain_root=None):
     write(sdk/'pce-sdk.json',dict(format='pce-exported-sdk-1',schema=1,**identity))
     if project.source_identity(sdk)!=identity:raise ValueError('Exported SDK is not an exact source snapshot')
     write(output/'profile.json',options)
+    # #177: the consumer's authored sources, beside the profile in consumer/.
+    for relative in _consumer_paths(options['recipe']):
+        source=profile_path.parent/relative;_ordinary(source,16*1024*1024);sha=project.sha256(source)
+        target=output/relative;target.parent.mkdir(parents=True,exist_ok=True)
+        with source.open('rb') as src,target.open('xb') as dest:shutil.copyfileobj(src,dest)
+        if project.sha256(target)!=sha:raise ValueError('Consumer source changed during export')
     (output/'setup_port.py').write_text('from pathlib import Path\nimport sys\nsys.dont_write_bytecode=True\nsys.path.insert(0,str(Path(__file__).resolve().parent/"sdk"))\nfrom pcerecomp.port_setup import main\nraise SystemExit(main())\n',encoding='utf-8',newline='\n')
     if toolchain:
         for name,binding in toolchain_files.items():
@@ -181,7 +245,7 @@ def export_kit(profile_path,output,*,toolchain_root=None):
     store.revalidate()
     if project.source_identity(root)!=identity:raise ValueError('SDK changed during export')
     files=_files(output);write(output/'KIT.json',dict(format='pce-port-kit-1',schema=1,tool=identity,files=files,toolchain_bundled=toolchain is not None,
-        scope='Source SDK, authored numeric profile, optional explicitly supplied toolchain and its notices. No game/firmware bytes, captures, RAM images or generated game source. Python3.11+ is required.'))
+        scope='Source SDK, authored numeric profile, the consumer\'s authored sources, optional explicitly supplied toolchain and its notices. No game/firmware bytes, captures, RAM images or generated game source. Python3.11+ is required.'))
     return verify_kit(output)
 
 def verify_kit(root):
@@ -211,7 +275,8 @@ def _player_assets(options,assets,output):
         if output.is_relative_to(path.parent) and path.parent==output:raise ValueError('Setup cannot contain its original media')
         _,sha,cue=prepare._asset(path.parent,dict(path=path.name),key)
         if sha not in options['assets'][key]:raise ValueError('Unrecognized '+key+' input; nothing written')
-        asset_hashes[key]=sha;asset_sources[key]=cue;recipe[key]['path']=str(path)
+        asset_hashes[key]=sha;asset_sources[key]=cue
+        if key in recipe:recipe[key]['path']=str(path)
     return recipe,asset_hashes,asset_sources
 
 def _media_unchanged(assets,asset_hashes,asset_sources):
@@ -224,10 +289,55 @@ def canonical_map(document):
     """The exact map bytes a setup declares from; developer builds use the same bytes."""
     return (json.dumps(document,sort_keys=True,separators=(',',':'),allow_nan=False)+'\n').encode('utf-8')
 
-def _setup_cd_loads(options,bound,store,assets,output,compiler_root):
+def _boot_capture(options,recipe,assets,output,cmake_args):
+    """Run the player's System Card with their disc to the IPL hand-off; write boot-state.bin (#177)."""
+    from .source_sets import compose_source_set
+    from .boot_state import read_header
+    capture=options['boot_capture'];media={key:_path(assets[key]) for key in ('disc','toc','libchdr') if key in assets}
+    write(output/'boot-roots.json',capture['bootstrap'])
+    declared=compose_source_set([dict(id='firmware',asset='bios',path=output/'boot-roots.json')],output/'boot-sources',
+                                dict(bios=_path(assets['bios']),**media))
+    boot=dict(schema=1,format=prepare.FORMAT,name=recipe['name'][:59]+'-boot',module=dict(kind='declared',path=str(declared.path)),
+              boot=dict(mode='system-card-reset',profile=recipe['boot']['profile']),bios=dict(path=str(_path(assets['bios']))),
+              runtime=dict(recipe['runtime'],tier='hybrid'),limits=recipe['limits'])
+    for key in media:boot[key]=dict(path=str(media[key]))
+    (output/'boot.toml').write_text(prepare._toml(boot),encoding='utf-8',newline='\n')
+    prepare.prepare_project(output/'boot.toml',output/'boot')
+    project.build(output/'boot/project.toml',output/'boot-build',generator='Ninja',cmake_args=cmake_args)
+    state=output/'boot-state.bin'
+    launch=project.prepare_launch(output/'boot/project.toml',output/'boot-build',dev_port=0,start_paused=True,boot_state_out=state)
+    from .host_session import owned_process
+    from scripts.dev_client import DevClient
+    log=output/'boot-capture';log.mkdir()
+    with (log/'stdout.log').open('xb') as stdout,(log/'stderr.log').open('xb') as stderr:
+        with owned_process(launch['command'],stdout,stderr,log/'stderr.log',label='boot-capture',evidence=log,
+                           start_timeout=20,offscreen=False) as (process,port):
+            try:
+                with DevClient(port,journal=log/'wire.jsonl') as client:
+                    for segment in capture['route']:
+                        client.call('set_input',port=0,mask=segment['buttons']);client.advance(segment['frames'])
+                    client.call('resume')  # Run on to the hand-off if the route ended first.
+            except (OSError,RuntimeError):
+                pass  # The host stops and closes the connection once the boot state is written.
+            process.wait(timeout=600)
+    if not state.is_file():raise ValueError('The boot capture ended without reaching the IPL hand-off; check the route')
+    header=read_header(state)
+    if header.bios_sha256!=project.sha256(_path(assets['bios'])):raise ValueError('Boot state was not captured from this System Card')
+    return state
+
+def _setup_cd_loads(options,bound,store,assets,output,compiler_root,kit_root=None,sdl3_dir=None):
     from .cd_loads import declare
     recipe,asset_hashes,asset_sources=_player_assets(options,assets,output)
     store.revalidate();output.mkdir()
+    card_boot=recipe.get('boot',{}).get('mode')=='card-data-boot'
+    # The consumer's sources are read from the immutable kit.
+    kit_root=_path(kit_root) if kit_root is not None else None
+    for section,keys in (('port_renderer',('source',)),('title_adapter',('source','manifest'))):
+        if section not in recipe:continue
+        if kit_root is None:raise ValueError('Consumer sources require the kit they ship in')
+        for key in keys:recipe[section][key]=str(kit_root/recipe[section][key])
+        if 'headers' in recipe[section]:recipe[section]['headers']=[str(kit_root/h) for h in recipe[section]['headers']]
+    desktop='port_renderer' in recipe
     with (output/CD_LOAD_MAP).open('xb') as stream:stream.write(canonical_map(options['cd_loads']['map']))
     media={key:_path(assets[key]) for key in ('disc','toc','libchdr') if key in assets}
     declared=declare(output/CD_LOAD_MAP,output/'cd-loads',**media)
@@ -239,25 +349,34 @@ def _setup_cd_loads(options,bound,store,assets,output,compiler_root):
                                      dict(id='disc',asset='cd',path=declared.path)],
                                     output/'sources',dict(bios=_path(assets['bios']),**media))
         recipe['module']=dict(kind='declared',path=str(declared.path))
-    (output/'native.toml').write_text(prepare._toml(recipe),encoding='utf-8',newline='\n')
-    prepared=prepare.prepare_project(output/'native.toml',output/'native')
     with compiler_environment(compiler_root) as args:
-        built=project.build(output/'native/project.toml',output/'native-build',generator='Ninja',cmake_args=args)
+        if desktop:
+            if sdl3_dir is None:raise ValueError('A port renderer needs the desktop build: pass the SDL3 SDK (--sdl3-dir)')
+            args=[*args,'-DSDL3_DIR='+str(_path(sdl3_dir))]
+        if card_boot:
+            from .card_data import extract
+            recipe['card_data']=dict(path=extract(_path(assets['bios']),output/'card-data.bin',
+                                                  card=recipe['firmware_services']['card'])['path'])
+            recipe['boot_state']=dict(path=str(_boot_capture(options,recipe,assets,output,args)))
+        (output/'native.toml').write_text(prepare._toml(recipe),encoding='utf-8',newline='\n')
+        prepared=prepare.prepare_project(output/'native.toml',output/'native')
+        built=project.build(output/'native/project.toml',output/'native-build',generator='Ninja',cmake_args=args,desktop=desktop)
     store.revalidate();_media_unchanged(assets,asset_hashes,asset_sources)
     module={name:project.sha256(output/'native/module'/name) for name in ('module.cpp','module.json')}
     value=dict(format='pce-port-setup-receipt-1',schema=1,passed=True,compiled=True,executed=False,discovery_executed=False,native_executed=False,
         tool=project.source_identity(Path(__file__).resolve().parent.parent),profile_sha256=bound.sha256,assets=asset_hashes,
         declarations_sha256=declared.sha256,boot_roots='bootstrap' in options,module=module,preparation=prepared,build=built,
+        card_data_boot=card_boot,boot_capture_executed=card_boot,desktop=desktop,
         scope='Player-owned inputs verified before writes; numeric CD-load map declared from the player\'s own disc and compiled. '
               'No guest discovery ran and no captured bytes were used. The module digests compare against a published developer build of the same kit. Gameplay is not yet qualified.')
     write(output/'setup.json',value);return value
 
-def setup_port(profile_path,assets,output,compiler_root):
+def setup_port(profile_path,assets,output,compiler_root,sdl3_dir=None):
     profile_path=_path(profile_path);store=SnapshotStore();bound=store.read_json(profile_path,max_bytes=PROFILE_MAX_BYTES);options=profile(bound.value);output=_path(output)
     if output.exists() or output.is_symlink() or not output.parent.is_dir():raise ValueError('Setup requires a new directory')
     if (profile_path.parent/'KIT.json').exists() and output.is_relative_to(profile_path.parent):raise ValueError('Setup output must be outside the immutable kit')
     if 'cd_loads' in options:
-        return _setup_cd_loads(options,bound,store,assets,output,compiler_root)
+        return _setup_cd_loads(options,bound,store,assets,output,compiler_root,profile_path.parent,sdl3_dir)
     recipe,asset_hashes,asset_sources=_player_assets(options,assets,output)
     store.revalidate();output.mkdir();write(output/'bootstrap.json',options['bootstrap'])
     (output/'bootstrap.toml').write_text(prepare._toml(recipe),encoding='utf-8',newline='\n');prepare.prepare_project(output/'bootstrap.toml',output/'bootstrap')
@@ -284,7 +403,7 @@ def setup_port(profile_path,assets,output,compiler_root):
 
 def main(argv=None):
     import argparse
-    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--profile',type=Path);parser.add_argument('--asset',action='append',default=[]);parser.add_argument('--out',required=True,type=Path);parser.add_argument('--compiler-root',type=Path);args=parser.parse_args(argv)
+    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--profile',type=Path);parser.add_argument('--asset',action='append',default=[]);parser.add_argument('--out',required=True,type=Path);parser.add_argument('--compiler-root',type=Path);parser.add_argument('--sdl3-dir',type=Path);args=parser.parse_args(argv)
     kit=Path(sys.argv[0]).resolve().parent
     try:
         verify_kit(kit);assets={}
@@ -292,5 +411,5 @@ def main(argv=None):
             key,sep,value=item.partition('=')
             if not sep or key in assets:raise ValueError('Asset syntax is SLOT=PATH, without duplicates')
             assets[key]=value
-        result=setup_port(args.profile or kit/'profile.json',assets,args.out,args.compiler_root or kit/'toolchain');print(json.dumps(dict(passed=result['passed'],compiled=result['compiled'],executed=result['executed']),indent=2));return 0
+        result=setup_port(args.profile or kit/'profile.json',assets,args.out,args.compiler_root or kit/'toolchain',args.sdl3_dir);print(json.dumps(dict(passed=result['passed'],compiled=result['compiled'],executed=result['executed']),indent=2));return 0
     except (ValueError,OSError) as error:print(str(error),file=sys.stderr);return 2
