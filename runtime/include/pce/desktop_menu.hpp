@@ -43,6 +43,7 @@ struct DesktopMenuView {
     std::string_view title;
     const std::vector<DesktopMenuItem>& items;
     std::size_t selected=0;
+    DesktopMenuInput input=DesktopMenuInput::keyboard;  // For button prompts (#174)
 };
 
 // Optional port drawing: draw the whole menu image into `output` and return

@@ -21,6 +21,10 @@ struct DesktopInputSlot {
 enum class DesktopHotkey : std::uint8_t {none=0,fast_forward,quick_save,quick_load,screenshot,menu};
 // In-game menu navigation (#172), produced only while the menu is open.
 enum class DesktopMenuKey : std::uint8_t {up, down, left, right, confirm, back};
+// The device the player last used on the menu (#174), for button prompts. The
+// gamepad family follows SDL's gamepad type; on Nintendo layouts the confirm
+// button (south) is labelled B.
+enum class DesktopMenuInput : std::uint8_t {keyboard, xbox, playstation, nintendo, gamepad};
 struct DesktopHotkeys {
     static constexpr unsigned left_trigger=32,right_trigger=33;  // After the 32 button slots.
     std::array<DesktopHotkey,512> keyboard{};

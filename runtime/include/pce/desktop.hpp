@@ -104,6 +104,8 @@ public:
     void set_menu_mode(bool on);
     bool menu_mode() const;
     std::vector<DesktopMenuKey> take_menu_keys();
+    // The device of the most recent menu key, button or menu hotkey (#174).
+    DesktopMenuInput menu_input() const;
     // Show a finished menu image (drawn by the port), or the host's own overlay
     // over `background`. Neither counts as a guest-frame present.
     void present_menu_image(const VideoFrame& image);
