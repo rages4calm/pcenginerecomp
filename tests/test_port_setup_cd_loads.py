@@ -199,7 +199,7 @@ class CdLoadPortSetupTests(unittest.TestCase):
             for name in ('module.cpp', 'module.json'):(Path(out)/'module'/name).write_text('{}', encoding='utf-8')
             return dict(prepared=True)
         def build(descriptor, build_dir, **options):
-            seen['desktop'] = options.get('desktop');return dict(built=False)
+            seen['desktop'] = options.get('desktop');seen['build'] = options;return dict(built=False)
         @contextmanager
         def environment(root):yield ['-DCMAKE_CXX_COMPILER=c']
         images = {key: self.images[key] for key in ('bios', 'disc', 'toc')}
@@ -208,12 +208,20 @@ class CdLoadPortSetupTests(unittest.TestCase):
                 patch.dict('pcerecomp.card_data.VERIFIED_CARDS', {'super-3.0': profile['assets']['bios'][0]}):
             with self.assertRaisesRegex(ValueError, 'SDL3'):
                 port_setup.setup_port(kit/'profile.json', images, self.root/'no-sdl', self.root/'toolchain')
+            with self.assertRaisesRegex(ValueError, 'SDL3Config'):
+                port_setup.setup_port(kit/'profile.json', images, self.root/'no-package', self.root/'toolchain',
+                                      sdl3_dir=self.root/'sdl3')
+            package = self.root/'sdl3'/'lib'/'cmake'/'SDL3';package.mkdir(parents=True);(package/'SDL3Config.cmake').write_text('')
             result = port_setup.setup_port(kit/'profile.json', images, self.root/'player', self.root/'toolchain',
                                            sdl3_dir=self.root/'sdl3')
         recipe = seen['recipe']
         self.assertTrue(result['card_data_boot'] and result['boot_capture_executed'] and result['desktop'])
         self.assertTrue(seen['desktop'])
-        self.assertIn('-DSDL3_DIR='+str((self.root/'sdl3').absolute()), seen['args'])
+        self.assertIn('-DSDL3_DIR='+str((self.root/'sdl3'/'lib'/'cmake'/'SDL3').absolute()), seen['args'])
+        # The title adapter goes through the audited recoverable producer.
+        self.assertTrue(seen['build']['recoverable'])
+        self.assertEqual(seen['build']['recovery_toolchain_root'], (self.root/'toolchain').absolute())
+        self.assertEqual(seen['build']['recovery_dependency_roots'], ((self.root/'sdl3').absolute(),))
         self.assertEqual(Path(recipe['boot_state']['path']), self.root/'player'/'boot-state.bin')
         self.assertEqual(Path(recipe['card_data']['path']).read_bytes()[:300], bytes([0xEA])*300)
         self.assertEqual(Path(recipe['port_renderer']['source']), (kit/'consumer/renderer/render.cpp').absolute())

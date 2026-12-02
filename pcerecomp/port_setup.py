@@ -354,9 +354,14 @@ def _setup_cd_loads(options,bound,store,assets,output,compiler_root,kit_root=Non
                                     output/'sources',dict(bios=_path(assets['bios']),**media))
         recipe['module']=dict(kind='declared',path=str(declared.path))
     with compiler_environment(compiler_root) as args:
+        sdl3_root=None
         if desktop:
-            if sdl3_dir is None:raise ValueError('A port renderer needs the desktop build: pass the SDL3 SDK (--sdl3-dir)')
-            args=[*args,'-DSDL3_DIR='+str(_path(sdl3_dir))]
+            # The SDL3 SDK folder (e.g. SDL3-3.4.18/x86_64-w64-mingw32): its CMake
+            # package for the build, the folder itself as an audited dependency.
+            if sdl3_dir is None:raise ValueError('A port renderer needs the desktop build: pass the SDL3 SDK folder (--sdl3-dir)')
+            sdl3_root=_path(sdl3_dir);package=sdl3_root/'lib'/'cmake'/'SDL3'
+            if not (package/'SDL3Config.cmake').is_file():raise ValueError(f'--sdl3-dir {sdl3_root} has no lib/cmake/SDL3/SDL3Config.cmake')
+            args=[*args,'-DSDL3_DIR='+str(package)]
         if card_boot:
             from .card_data import extract
             recipe['card_data']=dict(path=extract(_path(assets['bios']),output/'card-data.bin',
@@ -364,7 +369,11 @@ def _setup_cd_loads(options,bound,store,assets,output,compiler_root,kit_root=Non
             recipe['boot_state']=dict(path=str(_boot_capture(options,recipe,assets,output,args)))
         (output/'native.toml').write_text(prepare._toml(recipe),encoding='utf-8',newline='\n')
         prepared=prepare.prepare_project(output/'native.toml',output/'native')
-        built=project.build(output/'native/project.toml',output/'native-build',generator='Ninja',cmake_args=args,desktop=desktop)
+        # A title adapter is compiled consumer code: only the audited recoverable
+        # producer builds it (#177 follow-up), with the kit's toolchain and SDL3.
+        audited=dict(recoverable=True,recovery_toolchain_root=_path(compiler_root),
+                     recovery_dependency_roots=(sdl3_root,) if sdl3_root else ()) if 'title_adapter' in recipe else {}
+        built=project.build(output/'native/project.toml',output/'native-build',generator='Ninja',cmake_args=args,desktop=desktop,**audited)
     store.revalidate();_media_unchanged(assets,asset_hashes,asset_sources)
     module={name:project.sha256(output/'native/module'/name) for name in ('module.cpp','module.json')}
     value=dict(format='pce-port-setup-receipt-1',schema=1,passed=True,compiled=True,executed=False,discovery_executed=False,native_executed=False,
