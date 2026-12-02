@@ -112,6 +112,30 @@ MPR contexts only when every instruction, including whether it is a live site,
 matches. A context without the live site never lends its chunk to a declared live
 context.
 
+### Placing fallback sites
+
+A runtime report names fallback sites by number only. `place-cd-sites` puts them
+into the groups whose disc bytes actually hold them:
+
+```sh
+python -m pcerecomp place-cd-sites private-map.json sites.json --disc game.iso --toc game.toc --out placed-map.json
+```
+
+`sites.json` is a list of `{pc, mpr, kind: "root" | "operand_live", opcode}` (at
+most 4096). A site goes into every group that meets both conditions:
+
+- under the site's own MPRs, the group's authenticated loads hold `opcode` at
+  `pc`;
+- they also hold the whole instruction that starts there.
+
+Overlaid area files can share RAM, so a site may land in several groups. If a
+group's bytes match but it runs under other MPRs, a new group takes the site,
+with the site's MPRs and that group's loads. An `operand_live` site must use an
+opcode that can be live. Sites that match nowhere are reported and left out. The
+output is a new file and passes the same map checks as any map. The command
+prints the placed sites with their groups, the new groups and the unmatched
+sites.
+
 ## Declare, emit and prepare
 
 ```sh

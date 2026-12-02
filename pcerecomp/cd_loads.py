@@ -771,3 +771,107 @@ def copy_declarations(path, output, source_images):
     if copied.sha256 != admitted.sha256 or copied.source_metadata != admitted.source_metadata:
         raise ValueError('CD declarations copy changed source closure')
     return copied
+
+
+MAX_PLACED_SITES = 4096
+
+
+def place_sites(map_path, sites, output, *, disc, toc, libchdr=None):
+    """Add numeric fallback sites to the CD-load groups whose disc bytes hold them.
+
+    Each site is {pc, mpr, kind: "root" | "operand_live", opcode}: numbers only,
+    no instruction bytes. A site goes into every group whose authenticated loads
+    cover the whole instruction under the site's own MPRs with that opcode at its
+    first byte (overlaid area files can share RAM, so several groups may). When a
+    group's bytes match but it runs under other MPRs, a new group with the site's
+    MPRs and the same loads takes it. Sites that match nowhere are reported and
+    left out. Writes the new map to ``output`` (a new file) and returns a report.
+    """
+    from .emitter import LIVE_SITE_OPCODES
+    map_path, output = _path(map_path), _path(output)
+    if output.exists() or output.is_symlink():
+        raise ValueError('Placed map requires a new output file')
+    _ordinary(map_path, MAX_DECLARATION_BYTES)
+    document = _map(json.loads(map_path.read_text(encoding='utf-8')))
+    if type(sites) is not list or not 1 <= len(sites) <= MAX_PLACED_SITES:
+        raise ValueError('Site placement requires 1 to 4096 sites')
+    for site in sites:
+        _fields(site, {'pc', 'mpr', 'kind', 'opcode'}, 'fallback site')
+        integer(site['pc'], 0xFFFF, 'site PC');integer(site['opcode'], 0xFF, 'site opcode')
+        if type(site['mpr']) is not list or len(site['mpr']) != 8:
+            raise ValueError('Site MPRs require eight banks')
+        for bank in site['mpr']:
+            integer(bank, 0xFF, 'site MPR')
+        if site['kind'] not in ('root', 'operand_live'):
+            raise ValueError('Site kind requires root or operand_live')
+        if site['kind'] == 'operand_live' and site['opcode'] not in LIVE_SITE_OPCODES:
+            raise ValueError('Operand-live site opcode cannot be live')
+    images = _inputs(dict(disc=disc, toc=toc, **({'libchdr': libchdr} if libchdr is not None else {})))
+    store = SnapshotStore()
+    # Each group's authenticated bytes by canonical physical address.
+    loaded = []
+    with ExitStack() as stack:
+        reader, _, _ = _media(document, images, store, stack)
+        for group in document['groups']:
+            memory = {}
+            for load in group['loads']:
+                cooked = b''.join(reader(lba) for lba in range(load['lba'], load['lba'] + load['sectors']))
+                data = cooked[load['byte_offset']:load['byte_offset'] + load['length']]
+                if hashlib.sha256(data).hexdigest() != load['sha256']:
+                    raise ValueError('Cooked CD direct-copy source digest mismatch')
+                for offset, value in enumerate(data):
+                    memory[load['destination'] + offset] = value
+            loaded.append(memory)
+    groups = deepcopy(document['groups'])
+    by_mpr = {}
+    for index, group in enumerate(groups):
+        by_mpr.setdefault((tuple(group['mpr']), json.dumps(group['loads'], sort_keys=True)), index)
+    placed, created, unmatched = [], [], []
+
+    def add(group, site):
+        roots = set(group['roots']);roots.add(site['pc']);group['roots'] = sorted(roots)
+        if site['kind'] == 'operand_live':
+            live = {row['pc']: row['opcode'] for row in group.get('operand_live', [])}
+            live[site['pc']] = site['opcode']
+            group['operand_live'] = [dict(pc=pc, opcode=live[pc]) for pc in sorted(live)]
+
+    for site in sites:
+        mpr = tuple(site['mpr']);hits = []
+        for index, memory in enumerate(loaded):
+            def read(logical, memory=memory):
+                value = memory.get(_canonical(physical(logical & 0xFFFF, mpr)))
+                if value is None:
+                    raise KeyError(logical)  # Outside this group's authenticated loads.
+                return value
+            try:
+                if read(site['pc']) != site['opcode']:
+                    continue
+                decode(read, site['pc'], mpr)  # The whole instruction must be loaded.
+            except (KeyError, ValueError):
+                continue
+            hits.append(index)
+        if not hits:
+            unmatched.append(site);continue
+        targets = []
+        for index in hits:
+            group = groups[index]
+            if tuple(group['mpr']) == mpr:
+                targets.append(group['id'])
+                add(group, site)
+                continue
+            key = (mpr, json.dumps(group['loads'], sort_keys=True))
+            if key not in by_mpr:
+                name = _identifier((group['id'][:46] + '-m' + ''.join(f'{bank:02x}' for bank in mpr))[:64], 'placed group')
+                if any(other['id'] == name for other in groups):
+                    raise ValueError('Placed group name collides: ' + name)
+                groups.append(dict(id=name, mpr=list(mpr), loads=deepcopy(group['loads']), roots=[]))
+                by_mpr[key] = len(groups) - 1;created.append(name)
+            add(groups[by_mpr[key]], site);targets.append(groups[by_mpr[key]]['id'])
+        placed.append(dict(site, groups=sorted(set(targets))))
+    result = dict(document, groups=groups)
+    _map(result)  # The same bounds and rules as any map.
+    with output.open('x', encoding='utf-8', newline='\n') as stream:
+        json.dump(result, stream, indent=1)
+        stream.write('\n')
+    return dict(placed=placed, created_groups=created, unmatched=unmatched,
+                placed_count=len(placed), unmatched_count=len(unmatched))
