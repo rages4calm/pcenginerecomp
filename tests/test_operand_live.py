@@ -259,5 +259,83 @@ target_link_libraries(flow-probe PRIVATE pce-runtime ${{objects}})
             self.assertEqual(result.returncode, 0, result.stdout+result.stderr)
 
 
+# Authored bit tests at logical $4000:
+#   $4000 TST #$80,$3000,X  B3 80 00 30   live (mask and address)
+#   $4004 BIT $3000         2C 00 30      live
+#   $4007 TSB $10           04 10         live
+#   $4009 BRA $4009         80 FE         ordinary
+TESTS = bytes.fromhex('b3800030' '2c0030' '0410' '80fe')
+TESTS_LIVE = [dict(pc=0x4000, opcode=0xB3), dict(pc=0x4004, opcode=0x2C), dict(pc=0x4007, opcode=0x04)]
+
+
+class BitTestLiveTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+
+    def declare(self, directory, live):
+        global PROGRAM
+        saved, PROGRAM = PROGRAM, TESTS
+        try:
+            path, images, _ = authored(directory, live=live, roots=(0x4000, 0x4004, 0x4007, 0x4009))
+        finally:
+            PROGRAM = saved
+        return cd.declare(path, directory/'declared', **images), images
+
+    def test_bit_tests_are_live_capable(self):
+        declared, _ = self.declare(self.root, TESTS_LIVE)
+        marked = sorted((row['pc'], row['data'][0]) for row in declared.instructions if row.get('operand_live'))
+        self.assertEqual(marked, [(0x4000, 0xB3), (0x4004, 0x2C), (0x4007, 0x04)])
+
+    @unittest.skipUnless(consumer_compiler() and shutil.which('cmake') and shutil.which('ninja'), 'CMake/Ninja/C++ required')
+    def test_compiled_bit_tests_follow_rewritten_masks_and_addresses(self):
+        declared, images = self.declare(self.root, TESTS_LIVE)
+        emit_declarations(declared.path, None, self.root/'module', source_images=images)
+        (self.root/'probe.cpp').write_text(r'''#include "pce/runtime.hpp"
+#include <iostream>
+#include <stdexcept>
+int main(){try{
+pce::Bus bus;bus.kind[0x80]=pce::BankKind::ram;bus.kind[0xF8]=pce::BankKind::ram;
+auto& m=*bus.bytes;const unsigned char program[]={0xB3,0x80,0x00,0x30,0x2C,0x00,0x30,0x04,0x10,0x80,0xFE};
+for(unsigned i=0;i<sizeof program;++i)m[0x100000+i]=program[i];
+auto step=[&](unsigned pc,unsigned a,unsigned x){pce::Cpu s;s.mpr={255,248,128,129,130,131,132,0};s.pc=pc;s.a=a;s.x=x;s.p=0;
+  auto exit=pce::generated_step(bus,s,1000000);return std::make_pair(exit,s);};
+auto need=[](bool ok,const char* why){if(!ok)throw std::runtime_error(why);};
+m[0x1F1002]=0xC0;m[0x1F1102]=0x01;
+auto [e1,s1]=step(0x4000,0,2);need(e1==pce::Exit::executed&&s1.pc==0x4004&&s1.p==0xC0&&s1.cycles==8&&s1.native_steps==1,"TST disc mask and address");
+m[0x100001]=0x01;
+auto [e2,s2]=step(0x4000,0,2);need(e2==pce::Exit::executed&&s2.p==0xC2&&s2.native_steps==1,"TST live mask");
+m[0x100003]=0x31;
+auto [e3,s3]=step(0x4000,0,2);need(e3==pce::Exit::executed&&s3.p==0x00&&s3.native_steps==1,"TST live address");
+m[0x1F1000]=0x40;
+auto [e4,s4]=step(0x4004,0x01,0);need(e4==pce::Exit::executed&&s4.pc==0x4007&&s4.p==0x42,"BIT disc address");
+m[0x100005]=0x02;
+auto [e5,s5]=step(0x4004,0x80,0);need(e5==pce::Exit::executed&&s5.p==0xC0&&s5.native_steps==1,"BIT live address");
+m[0x1F0010]=0x30;
+auto [e6,s6]=step(0x4007,0x0F,0);need(e6==pce::Exit::executed&&s6.pc==0x4009&&m[0x1F0010]==0x3F&&s6.p==0x00,"TSB disc zero page");  // HuC6280: Z from the result.
+m[0x100008]=0x20;m[0x1F0020]=0x80;
+auto [e7,s7]=step(0x4007,0x01,0);need(e7==pce::Exit::executed&&m[0x1F0020]==0x81&&m[0x1F0010]==0x3F&&s7.native_steps==1,"TSB live zero page");
+m[0x100000]=0x93;
+auto [e8,s8]=step(0x4000,0,2);need(e8==pce::Exit::miss&&s8.native_steps==0,"rewritten opcode executed natively");
+std::cout<<"bit-test operand-live sites follow rewritten masks and addresses\n";
+}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
+''', encoding='utf-8')
+        (self.root/'CMakeLists.txt').write_text(f'''cmake_minimum_required(VERSION 3.20)
+project(BitTestLive LANGUAGES CXX)
+set(PCE_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(PCE_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
+add_subdirectory("{ROOT.as_posix()}" tool)
+pce_add_native_module(objects MODULE module/module.cpp MANIFEST module/module.json)
+add_executable(test-probe probe.cpp)
+target_link_libraries(test-probe PRIVATE pce-runtime ${{objects}})
+''', encoding='utf-8')
+        for command in (['cmake', '-S', str(self.root), '-B', str(self.root/'build'), '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release',
+                         '-DCMAKE_CXX_COMPILER='+consumer_compiler()],
+                        ['cmake', '--build', str(self.root/'build'), '--target', 'test-probe', '--parallel', '2'],
+                        [str(self.root/'build'/('test-probe.exe' if os.name == 'nt' else 'test-probe'))]):
+            result = subprocess.run(command, capture_output=True, text=True, timeout=300)
+            self.assertEqual(result.returncode, 0, result.stdout+result.stderr)
+
+
 if __name__ == '__main__':
     unittest.main()

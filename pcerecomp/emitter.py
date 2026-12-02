@@ -26,7 +26,8 @@ LIVE_OPCODES = DATA_OPCODES | {0x03, 0x13, 0x23} | BLOCK_OPCODES
 # Indirect JMPs and returns have no operand target and stay excluded.
 RELATIVE_BRANCHES = frozenset({0x80, 0x10, 0x30, 0x50, 0x70, 0x90, 0xB0, 0xD0, 0xF0})
 CONTROL_LIVE_OPCODES = frozenset({0x4C, 0x20, 0x44}) | RELATIVE_BRANCHES | BIT_BRANCH_OPCODES
-LIVE_SITE_OPCODES = LIVE_OPCODES | CONTROL_LIVE_OPCODES
+# BIT, TSB, TRB and TST read their mask and address from the live operands too.
+LIVE_SITE_OPCODES = LIVE_OPCODES | CONTROL_LIVE_OPCODES | TEST_OPCODES
 OPERAND_LIVE_PROTOCOL = 'guarded_opcode_live_operands_v1'
 
 
@@ -88,11 +89,17 @@ def body(ins: dict, immediate=None, live=False) -> tuple[str, str]:
         mode, name = ins["mode"], ins["mnemonic"]
         address_lo = args[1] if name == "TST" else lo
         address_word = args[1] | (args[2] << 8) if name == "TST" and len(args)==3 else word
+        if live:
+            # TST's operands are mask, then address; the others' are the address.
+            first = 1 if name == "TST" else 0
+            address_lo = f"(*operand_{first})"
+            if len(args) == first + 2:
+                address_word = f"static_cast<std::uint16_t>(unsigned(*operand_{first})|(unsigned(*operand_{first+1})<<8))"
         if mode == "imm":
             code = f"std::uint8_t value={lo}; "
         else:
             address = (f"0x2000|static_cast<std::uint8_t>({address_lo}+s.x)" if mode in ("zpx", "izx") else
-                       str(0x2000|address_lo) if mode in ("zpg", "imz") else
+                       (f"(0x2000|{address_lo})" if live else str(0x2000|address_lo)) if mode in ("zpg", "imz") else
                        f"static_cast<std::uint16_t>({address_word}+s.x)" if mode in ("abx", "imx") else str(address_word))
             code = f"auto address={address}; auto value=bus.read(s,address); "
             cycles = "7" if name=="TST" and mode in ("imz", "izx") else "8" if name=="TST" else "4" if mode in ("zpg", "zpx") else "5"
