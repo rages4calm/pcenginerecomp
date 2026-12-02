@@ -225,6 +225,62 @@ tests cover malformed streams and concurrent changes. A private real-core
 instruction-boundary comparison correctly detects Ninja Spirit's known lasting
 data mismatch; that validates this diagnostic, not a synchronized playthrough.
 
+## From a differing frame to a differing access
+
+When `replay_compare` names the first differing frame, `pcerecomp.trace_divergence`
+narrows it down to a bus access. It rebuilds the method r043v/deepeel uses for
+its SNES replays from that project's description; its code is unlicensed and
+was not copied. Both sides write the neutral tab-separated
+`pce-access-stream-1` format for the same frame window:
+
+- **This toolkit:**
+  `python -m pcerecomp.trace_divergence from-bus-trace bus.jsonl --out ours.tsv`
+  converts a [software bus trace](BUS_TRACES.md), recorded in master ticks.
+- **PCEHawk 2.3.1:** `scripts/bizhawk/pce_access_stream.lua` records watched
+  addresses during playback. Put `pce_access_stream.cfg` beside the script.
+  BizHawk runs a script with that folder as the working directory. The file
+  holds:
+  - `output`: a new file;
+  - `first_frame` and `last_frame`;
+  - `watch`: 1 to 64 hex addresses;
+  - `ticks_per_unit=3`.
+
+  BizHawk 2.3.1 calls memory callbacks with no arguments, so only watched
+  addresses can be recorded. Each value is a System Bus peek taken after the
+  access, which is right for RAM and wrong for read-sensitive I/O registers.
+  The clock is `emu.totalexecutedcycles()`. On an authored HuCARD it read about
+  14.47 million at frame 120, which matches 7.16 MHz CPU cycles, so it is three
+  master ticks per unit. Registers are read when the callback fires.
+
+```sh
+python -m pcerecomp.trace_divergence compare ours.tsv reference.tsv --out report.json [--watch 21FD --common-only --tolerance 24]
+```
+
+The report has three parts:
+
+- **First difference.** The first access whose direction, address or value
+  differs, with context on both sides.
+- **Timing.** Over the agreeing prefix, the first access whose time, relative
+  to each stream's start, differs by more than the tolerance. It also lists
+  every point where that offset changes (`drift`). The access just before each
+  change is the one whose cost differs.
+- **Cost summary.** Accesses are paired by the k-th occurrence of
+  (PC, A, X, Y, SP), and only when a key occurs equally often on both sides, so
+  polling loops cannot mis-pair. For each pair of consecutive paired accesses,
+  the difference in elapsed time is charged to the earlier access's PC. PCs are
+  ranked by median difference times the number of observations.
+
+The exit status is 0 when nothing differs and 1 when something does. This is
+evidence about two observers, not an electrical bus-cycle certificate.
+
+The pieces were checked on authored data:
+
+- the comparator on authored streams;
+- the converter on the authored bus-trace fixture;
+- the Lua producer on an authored HuC hardware-test ROM in BizHawk 2.3.1.
+
+They have not yet been run together on a real movie window.
+
 ## Research references and limits
 
 The current source recheck covers
