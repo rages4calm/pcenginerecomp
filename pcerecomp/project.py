@@ -1397,7 +1397,7 @@ def _presentation_args(built, presentation, *, renderer=False):
     if presentation is None:
         return []
     shader_keys = SHADER_CONTROLS
-    options = _table(presentation, set(), {"mode", "filter", "shader", "fullscreen", "scale", "input_profile", "softness", "persistence", "port_view", "port_settings", "port_files", "vsync", "present_rate", "cheats", "quick_state_dir", "screenshot_dir", "fast_forward_speed", *shader_keys}, "presentation")
+    options = _table(presentation, set(), {"mode", "filter", "shader", "fullscreen", "scale", "input_profile", "softness", "persistence", "port_view", "port_settings", "port_files", "vsync", "present_rate", "menu_settings", "cheats", "quick_state_dir", "screenshot_dir", "fast_forward_speed", *shader_keys}, "presentation")
     if options and built.get("desktop") is not True:
         raise ValueError("Presentation options require a desktop consumer build")
     args = []
@@ -1458,6 +1458,15 @@ def _presentation_args(built, presentation, *, renderer=False):
             if not folder.is_dir():
                 raise ValueError(f'{key} requires an existing directory')
             args += [flag, str(folder)]
+    if 'menu_settings' in options:
+        # #172: the in-game menu saves its choices here for the next launch.
+        value = options['menu_settings']
+        if not isinstance(value, (str, Path)) or not str(value):
+            raise ValueError('menu_settings requires a file path')
+        target = Path(value).resolve()
+        if not target.parent.is_dir() or target.is_dir():
+            raise ValueError('menu_settings requires a file in an existing directory')
+        args += ['--menu-settings', str(target)]
     if 'fast_forward_speed' in options:
         args += ['--fast-forward-speed', str(_integer(options['fast_forward_speed'], 2, 16, 'fast-forward speed'))]
     if 'input_profile' in options:

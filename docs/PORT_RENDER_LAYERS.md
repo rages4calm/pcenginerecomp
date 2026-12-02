@@ -292,3 +292,65 @@ Measured on Windows with a 74.97 Hz display and the
 player and camera between frames: 74.2 to 74.8 presents per second against
 about 60 guest frames, 296 of 298 presents interpolated with a visible window,
 and no pacing rebases.
+
+## In-game menu
+
+With a `menu` hotkey in the input profile ([DESKTOP_INPUT.md](DESKTOP_INPUT.md)),
+the player can open a settings menu during play (#172). The host owns the
+mechanics: pausing (guest and audio, no catch-up), input, applying changes and
+saving them. Nothing in it touches guest state, checkpoints or identities.
+
+**Items.** A renderer's declared settings appear first, with optional fields
+that only affect the menu:
+
+```toml
+[port_renderer.settings.hd]
+min = 0
+max = 1
+default = 1
+label = "HD frame & HUD"      # up to 48 characters; default: the name
+section = "Display"           # up to 32; sections appear in declaration order
+choices = ["Off", "On"]       # one label (up to 24) per value, min to max
+help = "4x frame and status bar art"   # up to 160
+apply = "live"                # or "next_launch"
+```
+
+A `live` change reaches the next `render_desktop_frame` and between call through
+`input.setting()`, and the paused image is redrawn with it at once. A
+`next_launch` change is only saved: use it for anything that must not change
+mid-session, such as title-adapter boosts (a consumer launcher maps the saved
+value to its own option). The host then adds:
+- **Video:** Widescreen (Off, 4:3, 16:9, 21:9, fit window; live, in port
+  renderer builds), Fullscreen (live) and Shader (next launch);
+- **System:** Resume, Quick save, Quick load and Screenshot (when their
+  directories are set) and Quit to desktop.
+
+**Saving.** `presentation={"menu_settings": PATH}` (`--menu-settings PATH`)
+names a file the host rewrites atomically after every change:
+
+```json
+{"schema":1,"port_settings":{"hd":1,"exp_boost":2},
+ "presentation":{"port_view":"16:9","fullscreen":false,"shader":"sharp"}}
+```
+
+It holds every declared setting and the host's Video choices. A launcher reads
+it at the next start and passes the values as `port_settings` and
+`presentation`. The file is never read by the host.
+
+**Drawing.** By default the host draws a plain overlay over the paused image:
+an integer-scaled 8-pixel font, a slate panel with a 55% scrim, the selected
+row in red, "(next launch)" beside changed next-launch values, and the selected
+item's help. A port can draw the whole menu in its own style instead:
+
+```cpp
+bool draw_menu(const pce::DesktopMenuView& view, pce::VideoFrame& output);
+static pce::RegisterDesktopMenu register_menu(&draw_menu);
+```
+
+The view holds `background` (the paused image the port renders with its
+current settings), `drawable` (display pixels, for choosing a crisp text
+scale), `refresh` (increments on every redraw, about 60 a second, for a
+blinking cursor), `title`, `items` (every item, the host's included:
+`kind`, `id`, `section`, `label`, `help`, `choices`, `min`, `max`, `value`,
+`value_text()`, `next_launch`, `changed_since_open`) and `selected`. Return
+`false` to fall back to the host's overlay.

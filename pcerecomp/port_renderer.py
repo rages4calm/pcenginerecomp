@@ -25,6 +25,7 @@ HEADER_SUFFIXES = ('.h', '.hpp', '.hh', '.hxx', '.inc')
 PORTABLE = re.compile('[A-Za-z0-9_][A-Za-z0-9_.-]*')
 VIEWS = ('guest', '4:3', '16:9', '21:9', 'auto')
 SETTING_NAME = re.compile('[a-z][a-z0-9_]{0,31}')
+MENU_FIELDS = ('label', 'section', 'choices', 'help', 'apply')
 MAX_SETTINGS = 32
 MAX_FILES = 16
 
@@ -46,10 +47,26 @@ def declaration(entry):
     declared = {}
     for name, item in settings.items():
         _setting_name(name, 'setting')
-        _fields(item, {'min', 'max', 'default'}, label='port renderer setting '+name)
+        _fields(item, {'min', 'max', 'default'}, set(MENU_FIELDS), label='port renderer setting '+name)
         low = _integer(item['min'], MIN_INT, MAX_INT, 'port renderer setting minimum')
         high = _integer(item['max'], low, MAX_INT, 'port renderer setting maximum')
         declared[name] = dict(min=low, max=high, default=_integer(item['default'], low, high, 'port renderer setting default'))
+        # #172: how the in-game menu shows the setting (all optional).
+        for key, limit in (('label', 48), ('section', 32), ('help', 160)):
+            if key in item:
+                if type(item[key]) is not str or not item[key] or len(item[key]) > limit or not item[key].isprintable():
+                    raise ValueError(f'Port renderer setting {name} {key} requires printable text of 1-{limit} characters')
+                declared[name][key] = item[key]
+        if 'choices' in item:
+            choices = item['choices']
+            if (type(choices) is not list or len(choices) != high - low + 1 or
+                    any(type(c) is not str or not c or len(c) > 24 or not c.isprintable() for c in choices)):
+                raise ValueError(f'Port renderer setting {name} choices require one label (1-24 characters) per value')
+            declared[name]['choices'] = list(choices)
+        if 'apply' in item:
+            if item['apply'] not in ('live', 'next_launch'):
+                raise ValueError(f'Port renderer setting {name} apply requires live or next_launch')
+            declared[name]['apply'] = item['apply']
     files = entry.get('files', [])
     if type(files) is not list or len(files) > MAX_FILES:
         raise ValueError('Port renderer files require a list of at most 16 names')
@@ -58,6 +75,23 @@ def declaration(entry):
     if len(set(files)) != len(files) or set(files) & set(declared):
         raise ValueError('Port renderer setting and file names must be unique')
     return declared, list(files)
+
+
+def menu_argument(declared):
+    """--port-menu: the declared settings, in declaration order, for the in-game menu (#172).
+
+    Items are separated by ';' and fields by '|', each field percent-encoded:
+    name|section|label|choice,choice|help|live or next|min|max.
+    """
+    from urllib.parse import quote
+    field = lambda text: quote(str(text), safe='')
+    items = []
+    for name, item in declared.items():
+        choices = ','.join(field(c) for c in item.get('choices', ()))
+        apply = 'next' if item.get('apply') == 'next_launch' else 'live'
+        items.append('|'.join((field(name), field(item.get('section', 'Game')), field(item.get('label', name)), choices,
+                               field(item.get('help', '')), apply, field(item['min']), field(item['max']))))
+    return ';'.join(items)
 
 
 def launch_args(entry, settings=None, files=None):
@@ -74,6 +108,8 @@ def launch_args(entry, settings=None, files=None):
     for name, item in sorted(declared.items()):
         value = _integer(settings.get(name, item['default']), item['min'], item['max'], 'port setting '+name)
         args += ['--port-setting', f'{name}={value}']
+    if declared:
+        args += ['--port-menu', menu_argument(declared)]
     for name in sorted(files):
         value = files[name]
         if not isinstance(value, (str, Path)) or not str(value):

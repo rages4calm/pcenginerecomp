@@ -141,6 +141,7 @@ struct Parser {
         if(name=="quick_save")return DesktopHotkey::quick_save;
         if(name=="quick_load")return DesktopHotkey::quick_load;
         if(name=="screenshot")return DesktopHotkey::screenshot;
+        if(name=="menu")return DesktopHotkey::menu;
         throw Fault("unknown desktop hotkey");
     }
     void hotkeys() {
@@ -153,7 +154,10 @@ struct Parser {
                     for(;;) {
                         if(++count>4)throw Fault("at most4 keys per desktop hotkey");
                         const auto key=SDL_GetScancodeFromName(str().c_str());
-                        if(key==SDL_SCANCODE_UNKNOWN || reserved(key))throw Fault("unknown or reserved desktop hotkey key");
+                        // Escape may open the in-game menu (#172), which then offers Quit;
+                        // it stays reserved for every other action.
+                        if(key==SDL_SCANCODE_UNKNOWN || (reserved(key) && !(action==DesktopHotkey::menu && key==SDL_SCANCODE_ESCAPE)))
+                            throw Fault("unknown or reserved desktop hotkey key");
                         // One namespace with guest keys: a hotkey key never reaches the guest.
                         if(!assigned_keys.insert(static_cast<unsigned>(key)).second)throw Fault("conflicting desktop hotkey key");
                         h.keyboard[key]=action;

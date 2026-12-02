@@ -3,6 +3,7 @@
 #include "pce/desktop.hpp"
 #include "pce/desktop_input.hpp"
 #include "pce/desktop_view.hpp"
+#include "pce/desktop_menu.hpp"
 #include "pce/runtime.hpp"
 #include <SDL3/SDL.h>
 #include <algorithm>
@@ -244,6 +245,49 @@ unsigned test_hotkeys() {
 // #154: display-paced presents. Pure schedule logic, frame snapshots and the
 // opt-in between-frames renderer; the live schedule is checked on a display.
 bool authored_between(const pce::DesktopFrameInput&,const pce::DesktopFrameInput&,double,pce::VideoFrame&) {return true;}
+// #172: the in-game menu's model and its --port-menu declaration.
+unsigned test_menu() {
+    using namespace pce;
+    unsigned checks=0;
+    PortSettings settings;settings.add_setting("hd=1");settings.add_setting("boost=3");
+    // name|section|label|choices|help|apply|min|max, percent-encoded fields.
+    auto items=parse_port_menu("hd|Display|HD%20frame%20%26%20HUD|Off,On|A%7Cpipe%3Bsemi|live|0|1;"
+                               "boost|Game|EXP%20boost|||next|1|16",settings);
+    require(items.size()==2 && items[0].label=="HD frame & HUD" && items[0].help=="A|pipe;semi" && items[0].value==1 &&
+            items[0].value_text()=="On" && !items[0].next_launch && items[1].next_launch && items[1].value==3 &&
+            items[1].value_text()=="3" && items[1].section=="Game","port menu parse differs");++checks;
+    for(const char* bad:{"hd|Display|x|Off|h|live|0|1","hd|D|x||h|now|0|1","hd|D|x||h|live|1|0","hd|D|x||h|live|0",
+                         "hd|D|x%2||h|live|0|1","Hd|D|x||h|live|0|1","missing|D|x||h|live|0|1","hd|D|x||h|live|0|z"}) {
+        bool refused=false;
+        try{(void)parse_port_menu(bad,settings);}catch(const Fault&){refused=true;}
+        require(refused,(std::string("accepted bad --port-menu ")+bad).c_str());
+    }
+    ++checks;
+    DesktopMenu menu;menu.items=items;
+    DesktopMenuItem quit;quit.kind=DesktopMenuItem::Kind::action;quit.id="quit";quit.label="Quit";
+    menu.items.push_back(quit);
+    menu.show();
+    // Left/right step and stop at the ends; confirm cycles; changes are reported.
+    auto result=menu.press(DesktopMenuKey::right);
+    require(!result.change && menu.items[0].value==1,"right past the maximum changed the value");
+    result=menu.press(DesktopMenuKey::left);
+    require(result.change && result.change->item==0 && result.change->value==0 && menu.items[0].changed_since_open &&
+            menu.items[0].value_text()=="Off","left did not step down");
+    result=menu.press(DesktopMenuKey::confirm);
+    require(result.change && menu.items[0].value==1 && !menu.items[0].changed_since_open,"confirm did not cycle back");
+    // Navigation wraps both ways; an action is returned on confirm only.
+    menu.press(DesktopMenuKey::up);
+    require(menu.selected==2,"up from the top did not wrap");
+    require(menu.press(DesktopMenuKey::right).action.empty() && menu.press(DesktopMenuKey::confirm).action=="quit",
+            "the action did not come from confirm");
+    menu.press(DesktopMenuKey::down);
+    require(menu.selected==0 && menu.press(DesktopMenuKey::back).close,"down did not wrap or back did not close");
+    // Reopening records the values afresh.
+    menu.items[1].value=5;menu.show();
+    require(menu.items[1].opened==5 && !menu.items[1].changed_since_open && menu.find("boost")==&menu.items[1] &&
+            !menu.find("nothing"),"reopening differs");++checks;
+    return checks;
+}
 unsigned test_display_pacing() {
     using namespace pce;
     unsigned checks=0;
@@ -809,5 +853,6 @@ int main(int argc,char** argv){try{
     checks+=test_input_profiles();
     checks+=test_hotkeys();
     checks+=test_display_pacing();
+    checks+=test_menu();
     std::cout<<checks<<" desktop upload/readback/input/pause/output groups passed\n";return 0;
 }catch(const std::exception& error){std::cerr<<error.what()<<'\n';return 1;}}

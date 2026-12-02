@@ -18,7 +18,9 @@ struct DesktopInputSlot {
 // held its combination buttons never reach the guest, and the modifier's own
 // guest action, if any, is delivered as a tap only when it is released
 // without a combination.
-enum class DesktopHotkey : std::uint8_t {none=0,fast_forward,quick_save,quick_load,screenshot};
+enum class DesktopHotkey : std::uint8_t {none=0,fast_forward,quick_save,quick_load,screenshot,menu};
+// In-game menu navigation (#172), produced only while the menu is open.
+enum class DesktopMenuKey : std::uint8_t {up, down, left, right, confirm, back};
 struct DesktopHotkeys {
     static constexpr unsigned left_trigger=32,right_trigger=33;  // After the 32 button slots.
     std::array<DesktopHotkey,512> keyboard{};

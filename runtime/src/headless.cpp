@@ -50,6 +50,9 @@
 #ifdef PCE_PORT_RENDERER
 #include "pce/desktop_view.hpp"
 #endif
+#ifdef PCE_DESKTOP
+#include "pce/desktop_menu.hpp"
+#endif
 
 static std::uint64_t number(const char* text) {
     std::size_t end=0;
@@ -213,9 +216,9 @@ int main(int argc, char** argv) {
 #ifdef PCE_PORT_RENDERER
     // Plus up to 32 --port-setting and 16 --port-file pairs (#155), and
     // --vsync / --present-rate (#154).
-    constexpr int max_option_args=108+2*(32+16);
+    constexpr int max_option_args=112+2*(32+16);  // + --port-menu, --menu-settings (#172)
 #elif defined(PCE_DESKTOP)
-    constexpr int max_option_args=104;
+    constexpr int max_option_args=106;            // + --menu-settings (#172)
 #else
     constexpr int max_option_args=94;
 #endif
@@ -278,6 +281,8 @@ int main(int argc, char** argv) {
         const char* checkpoint_directory=nullptr;
         const char* checkpoint_context=nullptr;
         const char* quick_state_dir=nullptr;    // #148: one-slot quick save/load
+        const char* menu_settings_path=nullptr; // #172: in-game menu choices, saved for the launcher
+        const char* port_menu_arg=nullptr;      // #172: the port's settings, labelled for the menu
         const char* screenshot_dir=nullptr;     // #148: screenshot hotkey output
         const char* fast_forward_speed=nullptr; // #148: hold-to-fast-forward cap
         const char* checkpoint_load=nullptr;
@@ -419,10 +424,12 @@ int main(int argc, char** argv) {
             else if(name=="--shader-dedither" && !shader_controls[6]) shader_controls[6]=argv[option+1];
 #ifdef PCE_PORT_RENDERER
             else if(name=="--port-view" && !port_view_arg) port_view_arg=argv[option+1];
+            else if(name=="--port-menu" && !port_menu_arg) port_menu_arg=argv[option+1];
             else if(name=="--port-setting") port_settings.add_setting(argv[option+1]);
             else if(name=="--port-file") port_settings.add_file(argv[option+1]);
 #endif
             else if(name=="--fullscreen" && !fullscreen) fullscreen=argv[option+1];
+            else if(name=="--menu-settings" && !menu_settings_path) menu_settings_path=argv[option+1];
             else if(name=="--unthrottled" && !unthrottled) unthrottled=argv[option+1];
             else if(name=="--vsync" && !vsync_arg) vsync_arg=argv[option+1];
             else if(name=="--present-rate" && !present_rate_arg) present_rate_arg=argv[option+1];
@@ -1335,6 +1342,48 @@ int main(int argc, char** argv) {
             if(wants_state && !quick_state_dir)throw pce::Fault("quick save/load hotkeys require --quick-state-dir");
             if(wants_shot && !screenshot_dir)throw pce::Fault("the screenshot hotkey requires --screenshot-dir");
         }
+        // In-game menu (#172): only when the input profile binds a menu hotkey.
+        pce::DesktopMenu menu;
+        pce::VideoFrame menu_background,menu_image;
+        std::uint64_t menu_refresh=0,menu_opens=0,menu_changes=0;
+        std::chrono::steady_clock::time_point menu_drawn{};
+        static constexpr const char* shader_names[]={"off","sharp","crt","smooth","lcd","mono","crt-mask"};
+        {
+            bool bound=false;
+            for(const auto h:host.hotkeys().keyboard)bound|=h==pce::DesktopHotkey::menu;
+            for(const auto h:host.hotkeys().gamepad)bound|=h==pce::DesktopHotkey::menu;
+            if(!bound && menu_settings_path)throw pce::Fault("--menu-settings requires a menu hotkey in the input profile");
+            if(bound) {
+#ifdef PCE_PORT_RENDERER
+                if(port_menu_arg)menu.items=pce::parse_port_menu(port_menu_arg,port_settings);
+                {   // Widescreen is host-owned: offered live, including off.
+                    pce::DesktopMenuItem view;view.id="host.port_view";view.section="Video";view.label="Widescreen";
+                    view.choices={"Off","4:3","16:9","21:9","Fit window"};view.min=0;view.max=4;
+                    view.value=port_view ? static_cast<std::int64_t>(*port_view)+1:0;
+                    view.help="Off shows the original picture";
+                    menu.items.push_back(view);
+                }
+#else
+                if(port_menu_arg)throw pce::Fault("--port-menu requires a port renderer build");
+#endif
+                pce::DesktopMenuItem full;full.id="host.fullscreen";full.section="Video";full.label="Fullscreen";
+                full.choices={"Off","On"};full.min=0;full.max=1;full.value=host.display_settings().fullscreen ? 1:0;
+                menu.items.push_back(full);
+                pce::DesktopMenuItem preset;preset.id="host.shader";preset.section="Video";preset.label="Shader";
+                preset.choices={"Off","Sharp","CRT","Smooth","LCD","Mono","CRT mask"};preset.min=0;preset.max=6;
+                preset.value=static_cast<std::int64_t>(shader);preset.next_launch=true;
+                preset.help="Applies the next time the game starts";
+                menu.items.push_back(preset);
+                const auto action=[&](const char* id,const char* label) {
+                    pce::DesktopMenuItem item;item.kind=pce::DesktopMenuItem::Kind::action;
+                    item.id=id;item.section="System";item.label=label;menu.items.push_back(item);
+                };
+                action("resume","Resume");
+                if(quick_state_dir) {action("quick_save","Quick save");action("quick_load","Quick load");}
+                if(screenshot_dir)action("screenshot","Screenshot");
+                action("quit","Quit to desktop");
+            }
+        }
         bool fast_forward_held=false;
         std::unique_ptr<pce::AudioHost> audio_device;
         if(audio_enabled) {
@@ -1406,7 +1455,7 @@ int main(int argc, char** argv) {
                    && entry.snapshot.completed_ticks<current->snapshot.completed_ticks)previous=&entry;
             }
             const DisplayFrame* shown=current;
-            if(previous && g) {
+            if(previous && g && port_view) {
                 const double phase=double(*g-current->snapshot.completed_ticks)
                     /double(current->snapshot.completed_ticks-previous->snapshot.completed_ticks);
                 if(phase<1) {
@@ -1556,7 +1605,7 @@ int main(int argc, char** argv) {
         if(firmware.any() && !input_events.empty())bus.service_boundary=&scripted_input;
         const auto paused=[&] {return (dev && dev->paused(bus.vdc.video.sequence()))
 #ifdef PCE_DESKTOP
-            || host.paused()
+            || host.paused() || menu.open
 #endif
             ;};
         const auto drain_audio=[&] {
@@ -2015,10 +2064,116 @@ int main(int argc, char** argv) {
                 <<",\"reads\":"<<adpcm.reads<<",\"writes\":"<<adpcm.writes<<",\"dma_bytes\":"<<adpcm.dma_bytes<<'}';
             if(bus.pcm.enabled){json<<',';write_pcm_status(json);}
         };
+#ifdef PCE_DESKTOP
+        // The paused game as the menu's background: the port's view of the
+        // current frame (with its live settings), or the guest frame.
+        const auto menu_capture=[&] {
+#ifdef PCE_PORT_RENDERER
+            if(port_view && bus.vdc.video.sequence() &&
+               pce::render_desktop_frame({bus,*port_view,host.drawable_size(),presentation_epoch,s.ticks,&port_settings},menu_background))return;
+#endif
+            menu_background=bus.vdc.video.completed();
+        };
+        // Saved after every change, atomically, for the launcher's next start.
+        const auto menu_persist=[&] {
+            if(!menu_settings_path)return;
+            std::ostringstream json;
+            json<<"{\"schema\":1,\"port_settings\":{";
+            bool first=true;
+            for(const auto& item:menu.items) {
+                if(item.kind!=pce::DesktopMenuItem::Kind::setting || item.id.rfind("host.",0)==0)continue;
+                json<<(first?"":",")<<'"'<<item.id<<"\":"<<item.value;first=false;
+            }
+            json<<"},\"presentation\":{";
+            first=true;
+            for(const auto& item:menu.items) {
+                if(item.id=="host.port_view") {
+                    static constexpr const char* views[]={"guest","4:3","16:9","21:9","auto"};
+                    json<<(first?"":",")<<"\"port_view\":\""<<views[item.value]<<'"';first=false;
+                } else if(item.id=="host.fullscreen") {
+                    json<<(first?"":",")<<"\"fullscreen\":"<<(item.value ? "true":"false");first=false;
+                } else if(item.id=="host.shader") {
+                    json<<(first?"":",")<<"\"shader\":\""<<shader_names[item.value]<<'"';first=false;
+                }
+            }
+            json<<"}}\n";
+            const auto target=utf8_path(menu_settings_path);
+            auto fresh=target;fresh+=".new";
+            {
+                std::ofstream out(fresh,std::ios::binary|std::ios::trunc);
+                out<<json.str();
+                if(!out.flush())throw pce::Fault("cannot write --menu-settings");
+            }
+#ifdef _WIN32
+            if(!MoveFileExW(fresh.c_str(),target.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH))
+                throw pce::Fault("cannot replace --menu-settings");
+#else
+            std::filesystem::rename(fresh,target);
+#endif
+        };
+        const auto menu_close=[&] {
+            menu.open=false;host.set_menu_mode(false);
+            if(bus.vdc.video.sequence())publish_frame(false);  // The game's own image again.
+        };
+        const auto menu_apply=[&](const pce::DesktopMenuItem& item) {
+            ++menu_changes;
+            if(item.next_launch) {menu_persist();return;}
+            if(item.id=="host.fullscreen")host.set_fullscreen(item.value!=0);
+#ifdef PCE_PORT_RENDERER
+            else if(item.id=="host.port_view") {
+                if(item.value==0)port_view.reset();
+                else {port_view=static_cast<pce::PortView>(item.value-1);bus.vdc.video.capture_state(true);}
+                ++presentation_epoch;
+            } else port_settings.values[item.id]=item.value;
+#endif
+            menu_capture();menu_persist();
+        };
+        const auto menu_draw=[&] {
+            const auto now=std::chrono::steady_clock::now();
+            if(now-menu_drawn<std::chrono::milliseconds(16))return;
+            menu_drawn=now;++menu_refresh;
+            const pce::DesktopMenuView view{menu_background,host.drawable_size(),menu_refresh,"Settings",menu.items,menu.selected};
+            if(const auto draw=pce::desktop_menu_renderer(); draw && draw(view,menu_image)) {
+                host.present_menu_image(menu_image);
+                return;
+            }
+            std::vector<pce::DesktopHost::MenuOverlayRow> rows;
+            for(std::size_t n=0;n<menu.items.size();++n) {
+                const auto& item=menu.items[n];
+                rows.push_back({item.section,item.label,item.value_text(),item.help,n==menu.selected,item.next_launch,
+                                item.kind==pce::DesktopMenuItem::Kind::action,item.changed_since_open});
+            }
+            host.present_menu_overlay(menu_background,"Settings",rows,menu_refresh);
+        };
+        // One navigation key; false once the menu has closed.
+        const auto menu_press=[&](pce::DesktopMenuKey key) {
+            const auto result=menu.press(key);
+            if(result.change)menu_apply(menu.items[result.change->item]);
+            if(result.close){menu_close();return false;}
+            if(result.action.empty())return true;
+            if(result.action=="quit")host_quit=true;
+            else if(result.action=="quick_save")queue_host_action(HostAction::quick_save);
+            else if(result.action=="quick_load")queue_host_action(HostAction::quick_load);
+            else if(result.action=="screenshot")queue_host_action(HostAction::screenshot);
+            menu_close();return false;  // Actions run once the game resumes.
+        };
+        const auto menu_toggle=[&] {
+            if(menu.items.empty())throw pce::Fault("the in-game menu requires a menu hotkey in the input profile");
+            if(menu.open){menu_close();return;}
+            menu_capture();menu.show();host.set_menu_mode(true);++menu_opens;
+            menu_drawn={};menu_draw();
+        };
+        const auto menu_pump=[&] {
+            for(const auto key:host.take_menu_keys())if(!menu_press(key))return;
+            menu_draw();
+        };
+#endif
         const auto pump=[&] {
 #ifdef PCE_DESKTOP
             if(!host.poll()) host_quit=true;
+            if(menu.open)menu_pump();
             for(const auto hotkey:host.take_hotkeys()) {
+                if(hotkey==pce::DesktopHotkey::menu && !menu.items.empty()) {menu_toggle();continue;}
                 if(hotkey==pce::DesktopHotkey::quick_save)queue_host_action(HostAction::quick_save);
                 else if(hotkey==pce::DesktopHotkey::quick_load)queue_host_action(HostAction::quick_load);
                 else if(hotkey==pce::DesktopHotkey::screenshot)queue_host_action(HostAction::screenshot);
@@ -2050,7 +2205,22 @@ int main(int argc, char** argv) {
                     if(action=="quick_save")queue_host_action(HostAction::quick_save);
                     else if(action=="quick_load")queue_host_action(HostAction::quick_load);
                     else if(action=="screenshot")queue_host_action(HostAction::screenshot);
-                    else throw pce::Fault("hotkey action must be quick_save, quick_load or screenshot");
+#ifdef PCE_DESKTOP
+                    // #172: open/close the menu and press its keys, as the player would.
+                    else if(action=="menu")menu_toggle();
+                    else if(action.rfind("menu_",0)==0) {
+                        if(!menu.open)throw pce::Fault("menu keys require an open menu");
+                        static constexpr std::pair<const char*,pce::DesktopMenuKey> keys[]={
+                            {"menu_up",pce::DesktopMenuKey::up},{"menu_down",pce::DesktopMenuKey::down},
+                            {"menu_left",pce::DesktopMenuKey::left},{"menu_right",pce::DesktopMenuKey::right},
+                            {"menu_confirm",pce::DesktopMenuKey::confirm},{"menu_back",pce::DesktopMenuKey::back}};
+                        bool known=false;
+                        for(const auto& [name,key]:keys)if(action==name){known=true;if(menu_press(key)){menu_drawn={};menu_draw();}}
+                        if(!known)throw pce::Fault("unknown menu key");
+                        return std::string("{\"menu_open\":")+(menu.open?"true":"false")+",\"selected\":"+std::to_string(menu.selected)+"}";
+                    }
+#endif
+                    else throw pce::Fault("hotkey action must be quick_save, quick_load, screenshot, menu or a menu key");
                     return std::string("{\"queued\":")+std::to_string(host_actions.size())+"}";
                 };
                 snapshot.frame_ticks=bus.vdc.video.completed_ticks();
@@ -2161,6 +2331,8 @@ int main(int argc, char** argv) {
                     if(bus.arcade_card) {write_arcade_status(json);json<<',';}
 #ifdef PCE_DESKTOP
                     json<<"\"desktop\":{";write_presentation_effect_status(json);
+                    if(!menu.items.empty())json<<",\"menu\":{\"open\":"<<(menu.open?"true":"false")
+                        <<",\"opens\":"<<menu_opens<<",\"changes\":"<<menu_changes<<",\"selected\":"<<menu.selected<<'}';
 #ifdef PCE_PORT_RENDERER
                     json<<',';write_display_status(json);
 #endif
