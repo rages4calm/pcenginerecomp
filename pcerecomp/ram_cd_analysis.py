@@ -20,6 +20,9 @@ MAX_STACK_PROOF_CELLS = 262144
 ANALYSIS_POLICY = 'bounded-ram-cd-candidates-v1'
 FAR_CALL_POLICY = 'bounded-ram-cd-stack-values-v1'
 VECTOR_POLICY = 'bounded-ram-cd-vectors-v1'
+# The System Card's service jump table: logical $E000-$E0FF under MPR7 = $00.
+FIRMWARE_ENTRY_FIRST, FIRMWARE_ENTRY_LAST = 0xE000, 0xE0FF
+STATE_JOIN = 'pc-mpr-frames-depth-meet-v1'
 _WRITERS = {'STA', 'STX', 'STY', 'STZ', 'ASL', 'LSR', 'ROL', 'ROR',
             'INC', 'DEC', 'TSB', 'TRB'}
 _PUSH = {'PHA', 'PHP', 'PHX', 'PHY'}
@@ -28,7 +31,8 @@ _POP = {'PLA', 'PLP', 'PLX', 'PLY'}
 
 def derive(entries, mapping, *, fetch, is_code, is_ram, canonical,
            instruction_limit, context_limit, call_depth_limit=None, far_calls=False,
-           vector_jumps=False, read_vector_byte=None, is_vector=None, thunks=None, read_byte=None, evidence=None, jump_tables=None):
+           vector_jumps=False, read_vector_byte=None, is_vector=None, thunks=None, read_byte=None, evidence=None, jump_tables=None,
+           firmware_returns=None, state_join=False):
     """Select a versioned analysis without changing the original graph shape."""
     if type(far_calls) is not bool:
         raise ValueError('RAM/CD far-call selection requires a boolean')
@@ -46,12 +50,26 @@ def derive(entries, mapping, *, fetch, is_code, is_ram, canonical,
         raise ValueError('RAM/CD byte reads require declared thunks or jump tables')
     if evidence is not None and not (far_calls or vector_jumps):
         raise ValueError('RAM/CD execution evidence requires stack analysis')
+    if type(state_join) is not bool:
+        raise ValueError('RAM/CD state join selection requires a boolean')
+    if (firmware_returns is not None or state_join) and not (far_calls or vector_jumps):
+        raise ValueError('RAM/CD firmware returns and state join require stack analysis')
+    if firmware_returns is not None:
+        # An empty list selects the contract with evidenced entries only.
+        if (type(firmware_returns) is not list or len(firmware_returns) > 256
+                or firmware_returns != sorted(set(firmware_returns))):
+            raise ValueError('RAM/CD firmware returns require at most 256 sorted unique entries')
+        for entry in firmware_returns:
+            integer(entry, 65535, 'RAM/CD firmware return entry')
+            if not FIRMWARE_ENTRY_FIRST <= entry <= FIRMWARE_ENTRY_LAST:
+                raise ValueError('RAM/CD firmware return entries lie in the System Card jump table $E000-$E0FF')
     if far_calls or vector_jumps:
         return _derive_stack(entries, mapping, fetch=fetch, is_code=is_code,
             is_ram=is_ram, canonical=canonical, instruction_limit=instruction_limit,
             context_limit=context_limit, call_depth_limit=call_depth_limit,
             vector_jumps=vector_jumps, read_vector_byte=read_vector_byte, is_vector=is_vector,
-            thunks=thunks, read_byte=read_byte, evidence=evidence, jump_tables=jump_tables)
+            thunks=thunks, read_byte=read_byte, evidence=evidence, jump_tables=jump_tables,
+            firmware_returns=firmware_returns, state_join=state_join)
     return _derive_plain(entries, mapping, fetch=fetch, is_code=is_code,
         is_ram=is_ram, canonical=canonical, instruction_limit=instruction_limit,
         context_limit=context_limit, call_depth_limit=call_depth_limit)
@@ -257,12 +275,24 @@ def _derive_plain(entries, mapping, *, fetch, is_code, is_ram, canonical,
 
 def _derive_stack(entries, mapping, *, fetch, is_code, is_ram, canonical,
                   instruction_limit, context_limit, call_depth_limit, vector_jumps=False,
-                  read_vector_byte=None, is_vector=None, thunks=None, read_byte=None, evidence=None, jump_tables=None):
+                  read_vector_byte=None, is_vector=None, thunks=None, read_byte=None, evidence=None, jump_tables=None,
+                  firmware_returns=None, state_join=False):
     """Track only stack bytes produced by analyzed instructions.
 
     This is an abstract byte stack, never a read of snapshot stack contents.
     Reconstructed RTS edges describe actual known pushed words, not an inferred
     calling convention or a caller-supplied summary of skipped instructions.
+
+    A firmware return contract (declared System Card entries, or with evidence
+    an entry whose executed JSR under that MPR had its +3 executed) says the
+    service returns by RTS under the same MPRs: a JSR to it resumes at +3 and a
+    tail JMP to it returns through the current stack exactly like an RTS. The
+    service's registers and flags are unknown afterwards.
+
+    A state join merges states that agree on PC, MPRs, call frames and stack
+    depth, meeting registers, transfer, stack pointer, origins and stack cells
+    pointwise (equal kept, different unknown). Every merged fact only loses
+    information, so each join key changes finitely often.
     """
     integer(instruction_limit, MAX_STATES, 'RAM/CD state limit', 1)
     integer(context_limit, MAX_CONTEXTS, 'RAM/CD context limit', 1)
@@ -303,6 +333,27 @@ def _derive_stack(entries, mapping, *, fetch, is_code, is_ram, canonical,
     # targets whose exact identity executed are followed.
     table_by_pc = {row['pc']: (index, row) for index, row in enumerate(jump_tables or ())}
     table_jumps = 0
+    declared_returns = frozenset(firmware_returns or ())
+    firmware_calls = firmware_tails = joined = 0
+
+    def service_returns(target, mpr):
+        """A System Card entry returns to its caller under these MPRs (declared or evidenced)."""
+        if firmware_returns is None or not FIRMWARE_ENTRY_FIRST <= target <= FIRMWARE_ENTRY_LAST:return None
+        if target in declared_returns:return 'declared'
+        if (target, tuple(mpr)) in returns_normally:return 'evidence'
+        return None
+
+    def meet(a, b):
+        if a == b:return a
+        pc, mpr, facts, transfer, frames, cells, origins, sp = a
+        _, _, facts2, transfer2, _, cells2, origins2, sp2 = b
+        same = lambda x, y: x if x == y else None
+        return (pc, mpr, tuple(same(x, y) for x, y in zip(facts, facts2)), same(transfer, transfer2), frames,
+                tuple(c if c == d else (same(c[0], d[0]), None) for c, d in zip(cells, cells2)),
+                tuple(same(x, y) for x, y in zip(origins, origins2)), same(sp, sp2))
+
+    def join_key(state):
+        return state[0], state[1], state[4], len(state[5])
 
     def ran(pc, mpr):
         """The exact authenticated identity at pc under mpr executed in the evidence."""
@@ -376,10 +427,14 @@ def _derive_stack(entries, mapping, *, fetch, is_code, is_ram, canonical,
     nodes, edges, frontiers, overlaps = [], [], [], []
     contexts, union, roots, occupied = {mapping}, {}, {}, {}
     cell_cost = 0
+    best = {}
+    if state_join:
+        for state in initial:best[join_key(state)] = meet(best[join_key(state)], state) if join_key(state) in best else state
     while queue:
         if len(nodes) >= instruction_limit:
             frontiers.append(dict(reason='state_limit', pending_states=len(queue)));break
         state = queue.popleft()
+        if state_join and best[join_key(state)] != state:continue  # Superseded by a later meet.
         pc, mpr, facts, transfer, frames, cells, origins, sp = state
         if cell_cost+len(cells)>MAX_STACK_PROOF_CELLS:
             frontiers.append(dict(reason='stack_fact_limit',pending_states=len(queue)+1));break
@@ -480,6 +535,12 @@ def _derive_stack(entries, mapping, *, fetch, is_code, is_ram, canonical,
             stop('unsupported_stack_mapping');continue
         next_cells, next_frames, next_sp = cells, frames, sp
         returned = None
+        fresh = (None, None, None)
+        firmware = None
+        if name in ('JSR', 'JMP') and ins.target is not None and ins.target not in thunk_by_entry:
+            rule = service_returns(ins.target, mpr)
+            if rule is not None:firmware = dict(entry=ins.target, rule=rule)
+        tail = firmware is not None and name == 'JMP'
         if name == 'TXS':
             if cells or frames:stop('stack_pointer_write_barrier');continue
             next_sp = facts[1]
@@ -529,6 +590,8 @@ def _derive_stack(entries, mapping, *, fetch, is_code, is_ram, canonical,
                 stop('thunk_return_unevidenced', thunk=detail)
             else:
                 successors.append((resume, 'thunk_continuation', (resume, mpr, fresh, 0, frames, cells, fresh, sp), detail))
+        elif name == 'JSR' and firmware is not None:
+            firmware_calls += 1
         elif name in ('JSR','BSR'):
             if len(frames) >= call_depth_limit:stop('call_depth_limit', continuation=ins.next_pc);continue
             if len(cells) > 254:stop('stack_depth_limit');continue
@@ -536,7 +599,8 @@ def _derive_stack(entries, mapping, *, fetch, is_code, is_ram, canonical,
             next_cells = cells+((word>>8,origin(ins,mpr,'return-high')),(word&255,origin(ins,mpr,'return-low')))
             next_frames = frames+((pc,mpr,ins.next_pc,len(cells)),)
             next_sp = None if sp is None else (sp-2)&255
-        elif name == 'RTS':
+        elif name == 'RTS' or tail:
+            if tail:firmware_tails += 1
             if len(cells)<2:stop('unproven_return_word');continue
             low, high = cells[-1], cells[-2]
             if low[0] is None or high[0] is None:stop('unknown_return_word');continue
@@ -549,9 +613,15 @@ def _derive_stack(entries, mapping, *, fetch, is_code, is_ram, canonical,
             # Any consumed call-frame words are retired as bookkeeping, never
             # used to invent a destination or restore an earlier mapping.
             next_frames = tuple(frame for frame in frames if frame[3] < len(next_cells))
-            returned = (target, 'return' if matched else 'reconstructed_return',
+            returned = (target, ('firmware_tail_' if tail else '')+('return' if matched else 'reconstructed_return'),
                 dict(low=dict(value=low[0],origin=origin_json(low[1])), high=dict(value=high[0],origin=origin_json(high[1])), matched_call=matched))
         if name == 'JSR' and ins.target in thunk_by_entry:pass
+        elif name == 'JSR' and firmware is not None:
+            # The service returns by RTS to +3 under the same MPRs; its effects
+            # on registers and flags are not modeled.
+            successors=[(ins.next_pc,'firmware_return',(ins.next_pc,mpr,fresh,None,frames,cells,fresh,sp),firmware)]
+        elif tail:
+            successors=[(returned[0],returned[1],(returned[0],mpr,fresh,None,next_frames,next_cells,fresh,next_sp),firmware)]
         elif table_targets is not None:
             successors=[(target,'table_jump',(target,next_mpr,tuple(updated),next_t,next_frames,next_cells,tuple(new_origins),next_sp),detail)
                         for target, detail in table_targets]
@@ -585,13 +655,24 @@ def _derive_stack(entries, mapping, *, fetch, is_code, is_ram, canonical,
             edge=dict(source=number,target=state_json(successor),kind=kind)
             if returned is not None:edge['return_word']=returned[2]
             if vector_word is not None:edge['vector_word']=vector_word
-            if len(item)>3:edge[{'evidenced_return':'evidence','table_jump':'table'}.get(kind,'thunk')]=item[3]
+            if len(item)>3:
+                edge[{'evidenced_return':'evidence','table_jump':'table'}.get(kind,'firmware' if firmware is not None else 'thunk')]=item[3]
             contexts.add(successor[1])
             edges.append(edge)
+            if state_join:
+                key = join_key(successor)
+                if key in best:
+                    merged = meet(best[key], successor)
+                    if merged == best[key]:continue
+                    joined += 1;successor = merged
+                best[key] = successor
             if successor not in scheduled:scheduled.add(successor);queue.append(successor)
     graph=dict(nodes=nodes,edges=edges,unresolved=frontiers,overlaps=overlaps,
         summary=dict(states=len(nodes),identities=len(union),contexts=len({tuple(n['mpr']) for n in nodes}),unresolved=len(frontiers)))
     if thunks is not None:graph['summary']['thunk_calls']=thunk_calls
     if evidence is not None:graph['summary']['evidenced_returns']=evidenced_returns
     if jump_tables is not None:graph['summary']['table_jumps']=table_jumps
+    if firmware_returns is not None or evidence is not None:
+        graph['summary'].update(firmware_calls=firmware_calls, firmware_tail_returns=firmware_tails)
+    if state_join:graph['summary']['joined_states']=joined
     return graph, sorted(union.values(),key=_sort_key),list(roots.values())

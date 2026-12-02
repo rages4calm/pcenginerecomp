@@ -161,6 +161,40 @@ Nothing is inferred from zero-page bank bytes or snapshot RAM. Evidence proves
 that code ran under a mapping; it does not prove every path through it.
 Declarations without evidence are byte-identical to before.
 
+## System Card returns and the state join (#185)
+
+Two opt-in stack-policy options, each recorded in the analysis and rederived
+on load:
+
+- **`--firmware-returns [E06C,E09F,...]`** (`firmware_returns=[...]`) is a
+  return contract for System Card service entries (logical `$E000-$E0FF`).
+  The listed entries return by RTS under the caller's MPRs. With an empty
+  list, the only returning entries are those the evidence shows return, by
+  the proven-return rule above.
+  - A `JSR` to a returning entry resumes at +3 (`firmware_return`), with no
+    call edge into the unauthenticated BIOS.
+  - A tail `JMP` to one returns through the current stack exactly as an RTS
+    would (`firmware_tail_return` or `firmware_tail_reconstructed_return`). It
+    pops the top two cells, and a JMP with no known return word stops as
+    `unproven_return_word`.
+  - In both cases the service's registers and flags are unknown afterwards.
+  - The contract is a fact about the real BIOS routine, which the native
+    replacements reproduce, so it does not depend on `[firmware_services]`.
+  - Declare only services that restore the MPRs they change. Leave out routines
+    that map banks for the caller (`cd_read` to a bank, `ad_read`,
+    `ex_getfnt`).
+
+- **`--state-join`** (`state_join="pc-mpr-frames-depth-meet-v1"`) merges states
+  that agree on PC, MPRs, call frames and stack depth.
+  - Registers, transfer, stack pointer, origins and each stack cell are met
+    pointwise: equal values are kept, different ones become unknown.
+  - A return-word cell that becomes unknown just stops its RTS.
+  - Each merge only loses information, so every join key changes a bounded
+    number of times. Counted loops, which otherwise produce one state per
+    counter value, collapse to a few states.
+  - Joining can lose a fact some path needed: a `TAM` or indexed jump that
+    became unknown stops as a frontier. It never invents a target.
+
 ## Declared jump tables
 
 `declare-cd-loads --jump-tables tables.json` (stack-value policies) accepts up to
