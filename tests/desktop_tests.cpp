@@ -697,7 +697,7 @@ int main(int argc,char** argv){try{
     // Absence of a completed guest frame belongs to the caller; malformed
     // frames must never become successful presentations or consume input.
     for(const auto& malformed:{pce::VideoFrame{},pce::VideoFrame{0,1,{0,0,0}},
-                               pce::VideoFrame{1,1,{0,0}}}) {
+                               pce::VideoFrame{1,1,{0,0}},pce::VideoFrame{1,1,{0,0,0},0},pce::VideoFrame{1,1,{0,0,0},9}}) {
         bool refused=false;
         try{host.present(malformed);}catch(const pce::Fault&){refused=true;}
         require(refused && host.stats().presented==frames_before_redraw && host.buttons()==8,

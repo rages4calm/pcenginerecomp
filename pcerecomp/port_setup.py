@@ -262,7 +262,11 @@ def verify_kit(root):
 @contextmanager
 def compiler_environment(root):
     root=_path(root);suffix='.exe' if os.name=='nt' else '';compiler=root/'bin'/('clang++'+suffix);ninja=root/'bin'/('ninja'+suffix);cmake=root/'bin'/('cmake'+suffix)
-    for path in (compiler,ninja,cmake):_ordinary(path,512*1024*1024)
+    for path in (compiler,ninja,cmake):
+        try:_ordinary(path,512*1024*1024)
+        except ValueError as error:
+            if 'link' in str(error):raise ValueError(f'Compiler root {root} goes through a link or junction; pass the real directory') from error
+            raise
     previous=os.environ.get('PATH','');os.environ['PATH']=str(root/'bin')+os.pathsep+previous
     try:yield ['-DCMAKE_CXX_COMPILER='+str(compiler),'-DCMAKE_MAKE_PROGRAM='+str(ninja)]
     finally:os.environ['PATH']=previous
