@@ -284,6 +284,7 @@ int main(int argc, char** argv) {
         const char* menu_settings_path=nullptr; // #172: in-game menu choices, saved for the launcher
         const char* port_menu_arg=nullptr;      // #172: the port's settings, labelled for the menu
         const char* screenshot_dir=nullptr;     // #148: screenshot hotkey output
+        const char* window_icon=nullptr;        // #200: window/taskbar icon
         const char* marks_dir=nullptr;          // #197: numbered playtest marks
         const char* residual_log_path=nullptr;  // #197: crash-safe interpreter residual
         std::vector<std::uint32_t> mark_watch;  // #197: WRAM bytes logged with each mark
@@ -371,6 +372,7 @@ int main(int argc, char** argv) {
             else if(name=="--quick-state-dir" && !quick_state_dir) quick_state_dir=argv[option+1];
             else if(name=="--screenshot-dir" && !screenshot_dir) screenshot_dir=argv[option+1];
             else if(name=="--marks-dir" && !marks_dir) marks_dir=argv[option+1];
+            else if(name=="--window-icon" && !window_icon) window_icon=argv[option+1];
             else if(name=="--residual-log" && !residual_log_path) residual_log_path=argv[option+1];
             else if(name=="--mark-watch") {
                 const auto value=std::strtoul(argv[option+1],nullptr,16);
@@ -1373,6 +1375,7 @@ int main(int argc, char** argv) {
             .input_profile=input_profile ? input_profile:"",
             .shader_parameters=shader_parameters,
             .effect_settings=effect_settings,
+            .window_icon=window_icon ? window_icon:"",
             .display_palette=display_palette,
             .vsync=vsync_arg && std::string(vsync_arg)=="on",
             .display_paced=display_paced,

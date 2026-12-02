@@ -12,6 +12,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -337,6 +339,7 @@ struct DesktopHost::Impl {
     struct MenuOverlay { std::string title; std::vector<DesktopHost::MenuOverlayRow> rows; std::uint64_t refresh=0; };
     std::optional<MenuOverlay> menu_overlay;  // #172: the host's menu, drawn over the image
     std::string notice;std::uint64_t notice_until=0;  // #197: brief host note
+    bool window_icon_set=false;  // #200
     void draw_notice() {
         int output_w=0,output_h=0;
         checked(SDL_GetRenderOutputSize(renderer,&output_w,&output_h),"query notice output size");
@@ -544,6 +547,71 @@ struct DesktopHost::Impl {
     }
 };
 
+namespace {
+// #200: a window icon from a .png (SDL 3.4+), .bmp or .ico file. An .ico holds
+// several frames, each a PNG or a BMP DIB; the largest is used. Everything is
+// bounds-checked and anything unexpected is refused rather than guessed.
+SDL_Surface* load_window_icon(const std::string& path) {
+    std::ifstream file(std::filesystem::path(std::u8string(reinterpret_cast<const char8_t*>(path.data()),path.size())),std::ios::binary);
+    if(!file)throw Fault("window icon file cannot be opened");
+    std::vector<std::uint8_t> data;
+    char byte;
+    while(data.size()<=4*1024*1024 && file.get(byte))data.push_back(static_cast<std::uint8_t>(byte));
+    if(data.empty() || data.size()>4*1024*1024)throw Fault("window icon must be 1 byte to 4 MiB");
+    const auto le16=[&](std::size_t at){return unsigned(data[at])|unsigned(data[at+1])<<8;};
+    const auto le32=[&](std::size_t at){return std::uint32_t(le16(at))|std::uint32_t(le16(at+2))<<16;};
+    const auto from_memory=[](const std::uint8_t* bytes,std::size_t size,bool png)->SDL_Surface* {
+        SDL_IOStream* io=SDL_IOFromConstMem(bytes,size);
+        if(!io)return nullptr;
+#if SDL_VERSION_ATLEAST(3,4,0)
+        if(png)return SDL_LoadPNG_IO(io,true);
+#else
+        if(png){SDL_CloseIO(io);throw Fault("PNG window icons require SDL 3.4 or newer");}
+#endif
+        return SDL_LoadBMP_IO(io,true);
+    };
+    static constexpr std::uint8_t png_magic[]={0x89,0x50,0x4E,0x47,0x0D,0x0A,0x1A,0x0A};
+    const auto is_png=[&](std::size_t at,std::size_t size){
+        return size>=8 && std::equal(std::begin(png_magic),std::end(png_magic),data.begin()+static_cast<std::ptrdiff_t>(at));
+    };
+    SDL_Surface* icon=nullptr;
+    if(is_png(0,data.size()))icon=from_memory(data.data(),data.size(),true);
+    else if(data.size()>=2 && data[0]=='B' && data[1]=='M')icon=from_memory(data.data(),data.size(),false);
+    else if(data.size()>=6 && le16(0)==0 && le16(2)==1) {
+        const unsigned count=le16(4);
+        if(!count || 6+16*std::size_t(count)>data.size())throw Fault("window icon .ico directory is truncated");
+        std::size_t best=count;std::uint64_t best_area=0;
+        for(unsigned i=0;i<count;++i) {
+            const std::size_t entry=6+16*std::size_t(i);
+            const std::uint64_t w=data[entry] ? data[entry]:256,h=data[entry+1] ? data[entry+1]:256;
+            const auto size=le32(entry+8),offset=le32(entry+12);
+            if(!size || offset>data.size() || size>data.size()-offset)throw Fault("window icon .ico frame lies outside the file");
+            if(w*h>best_area){best_area=w*h;best=i;}
+        }
+        const std::size_t entry=6+16*best;
+        const std::size_t size=le32(entry+8),offset=le32(entry+12);
+        if(is_png(offset,size))icon=from_memory(&data[offset],size,true);
+        else {
+            // A DIB: a BITMAPINFOHEADER whose height counts the colour image
+            // and its AND mask. Give SDL a BMP file with the real height.
+            if(size<40 || le32(offset)<40)throw Fault("window icon .ico frame is not a PNG or BMP image");
+            std::vector<std::uint8_t> bmp(14+size);
+            std::copy(data.begin()+static_cast<std::ptrdiff_t>(offset),data.begin()+static_cast<std::ptrdiff_t>(offset+size),bmp.begin()+14);
+            const auto height=static_cast<std::int32_t>(le32(offset+8))/2;
+            for(unsigned i=0;i<4;++i)bmp[14+8+i]=static_cast<std::uint8_t>(std::uint32_t(height)>>(8*i));
+            const auto header=le32(offset),bits=le16(offset+14),colours=le32(offset+32);
+            const std::uint32_t palette=bits<=8 ? (colours ? colours:(1U<<bits))*4:0;
+            const std::uint32_t pixels=14+header+palette,total=static_cast<std::uint32_t>(bmp.size());
+            bmp[0]='B';bmp[1]='M';
+            for(unsigned i=0;i<4;++i){bmp[2+i]=static_cast<std::uint8_t>(total>>(8*i));bmp[10+i]=static_cast<std::uint8_t>(pixels>>(8*i));}
+            icon=from_memory(bmp.data(),bmp.size(),false);
+        }
+    } else throw Fault("window icon must be a .png, .bmp or .ico file");
+    if(!icon)throw Fault(std::string("window icon could not be decoded: ")+SDL_GetError());
+    return icon;
+}
+} // namespace
+
 DesktopHost::DesktopHost(const DesktopOptions& options):impl_(std::make_unique<Impl>()) {
     if(!options.shader_parameters.valid())throw Fault("shader percentage out of range");
     if(!options.effect_settings.valid())throw Fault("display effect percentage out of range");
@@ -569,6 +637,14 @@ DesktopHost::DesktopHost(const DesktopOptions& options):impl_(std::make_unique<I
         (options.hidden ? SDL_WINDOW_HIDDEN:0)|(options.fullscreen ? SDL_WINDOW_FULLSCREEN:0);
     p.window=SDL_CreateWindow(p.title.c_str(),static_cast<int>(256*options.scale),static_cast<int>(240*options.scale),flags);
     checked(p.window!=nullptr,"create desktop window");
+    if(!options.window_icon.empty()) {
+        // A file that cannot be read or decoded is refused. A platform that
+        // cannot show window icons (Wayland, SDL's dummy driver) just keeps
+        // its default: the icon is cosmetic and never stops the game.
+        SDL_Surface* icon=load_window_icon(options.window_icon);
+        p.window_icon_set=SDL_SetWindowIcon(p.window,icon);
+        SDL_DestroySurface(icon);
+    }
     p.create_renderer(options.display_shader);
     // Guest rate is paced from its master clock, never the monitor refresh.
     // VSync (#154) only makes presents wait for a vblank; it never paces the guest.
@@ -759,6 +835,7 @@ void DesktopHost::present_menu_image(const VideoFrame& image) {
     p.image(image,nullptr);p.draw();
     checked(SDL_RenderPresent(p.renderer),"present menu");
 }
+bool DesktopHost::window_icon_set() const {return impl_->window_icon_set;}
 void DesktopHost::show_notice(const std::string& text,unsigned milliseconds) {
     if(text.size()>48 || milliseconds>10000)throw Fault("desktop notice text or duration out of range");
     impl_->notice=text;impl_->notice_until=SDL_GetTicks()+milliseconds;
