@@ -1,6 +1,9 @@
 #include "sector_internal.hpp"
 
 #include <algorithm>
+#include <array>
+#include <tuple>
+#include <utility>
 #include <cctype>
 #include <filesystem>
 #include <fstream>
@@ -129,12 +132,55 @@ unsigned time(const std::string& value) {
     return (minute*60+second)*75+frame;
 }
 
+// A WAVE FILE's PCM payload: 44.1 kHz, 16-bit, stereo, uncompressed, the CD
+// audio sample layout. Returns the data chunk's byte offset and size. Every
+// other format (and any header the walk cannot bound) is refused explicitly.
+std::pair<std::uint64_t,std::uint64_t> wave_payload(const fs::path& path,std::uint64_t size) {
+    std::ifstream stream(path,std::ios::binary);
+    if(!stream)throw Fault("Cannot open CUE WAVE component");
+    const auto read=[&](std::uint64_t at,unsigned count){
+        std::array<std::uint8_t,16> bytes{};
+        if(count>bytes.size() || at+count>size)throw Fault("Truncated CUE WAVE header");
+        stream.seekg(static_cast<std::streamoff>(at));
+        stream.read(reinterpret_cast<char*>(bytes.data()),count);
+        if(static_cast<unsigned>(stream.gcount())!=count)throw Fault("Short CUE WAVE header read");
+        return bytes;
+    };
+    const auto le32=[](const std::array<std::uint8_t,16>& b,unsigned i){return std::uint32_t(b[i])|std::uint32_t(b[i+1])<<8|std::uint32_t(b[i+2])<<16|std::uint32_t(b[i+3])<<24;};
+    const auto le16=[](const std::array<std::uint8_t,16>& b,unsigned i){return unsigned(b[i])|unsigned(b[i+1])<<8;};
+    const auto riff=read(0,12);
+    if(std::string(reinterpret_cast<const char*>(riff.data()),4)!="RIFF" || std::string(reinterpret_cast<const char*>(riff.data()+8),4)!="WAVE")
+        throw Fault("CUE WAVE FILE is not a RIFF WAVE file");
+    bool format=false;
+    std::uint64_t at=12;
+    for(unsigned chunk=0;chunk<64 && at+8<=size;++chunk) {
+        const auto header=read(at,8);
+        const std::string id(reinterpret_cast<const char*>(header.data()),4);
+        const std::uint64_t length=le32(header,4),body=at+8;
+        if(body+length>size)throw Fault("CUE WAVE chunk exceeds its file");
+        if(id=="fmt ") {
+            if(length<16)throw Fault("CUE WAVE format chunk is too short");
+            const auto fmt=read(body,16);
+            if(le16(fmt,0)!=1 || le16(fmt,2)!=2 || le32(fmt,4)!=44100 || le16(fmt,12)!=4 || le16(fmt,14)!=16)
+                throw Fault("CUE WAVE audio must be uncompressed 44.1 kHz 16-bit stereo PCM");
+            format=true;
+        } else if(id=="data") {
+            if(!format)throw Fault("CUE WAVE data precedes its format chunk");
+            return {body,length};
+        }
+        at=body+length+(length&1);
+    }
+    throw Fault("CUE WAVE FILE has no bounded data chunk");
+}
+
 class CueProvider final:public SectorProvider {
     struct Source {
         std::string name;
         fs::path declared,path;
         Stamp initial;
         unsigned width=0;
+        bool wave=false;
+        std::uint64_t data_offset=0,data_size=0;  // The sector payload within the file.
     };
     struct Track {
         unsigned file=0,index0=0,index1=0,pregap=0,postgap=0,start=0,count=0;
@@ -177,8 +223,9 @@ class CueProvider final:public SectorProvider {
                 continue;
             }
             if(directive=="FILE") {
-                if(args.size()!=3 || upper(args[2])!="BINARY" || files.size()==99)
-                    throw Fault("CUE supports at most 99 BINARY FILE declarations");
+                const auto kind=args.size()==3 ? upper(args[2]):std::string();
+                if((kind!="BINARY" && kind!="WAVE") || files.size()==99)
+                    throw Fault("CUE supports at most 99 BINARY or WAVE FILE declarations");
                 if(file>=0 && (tracks.empty() || tracks.back().file!=static_cast<unsigned>(file)))
                     throw Fault("CUE FILE contains no TRACK");
                 auto name=filename(args[1]);
@@ -187,6 +234,10 @@ class CueProvider final:public SectorProvider {
                 if(!names.insert(upper(name)).second || !paths.insert(canonical).second)
                     throw Fault("Duplicate CUE FILE source");
                 files.push_back({name,lexical,canonical,stamp(canonical),0});
+                auto& added=files.back();
+                added.wave=kind=="WAVE";
+                if(added.wave)std::tie(added.data_offset,added.data_size)=wave_payload(canonical,added.initial.size);
+                else added.data_size=added.initial.size;
                 file=static_cast<int>(files.size()-1);current=nullptr;
             } else if(directive=="TRACK") {
                 if(args.size()!=3 || file<0 || tracks.size()==99 || number(args[1])!=tracks.size()+1)
@@ -196,6 +247,7 @@ class CueProvider final:public SectorProvider {
                     throw Fault("Unsupported CUE TRACK mode");
                 const unsigned width=mode=="MODE1/2048"?2048:2352;
                 auto& source=files[static_cast<unsigned>(file)];
+                if(source.wave && mode!="AUDIO")throw Fault("CUE WAVE FILE holds AUDIO tracks only");
                 if(source.width && source.width!=width)throw Fault("Mixed CUE sector widths within one FILE are unsupported");
                 source.width=width;
                 tracks.push_back({});current=&tracks.back();
@@ -220,9 +272,9 @@ class CueProvider final:public SectorProvider {
             throw Fault("CUE requires nonempty FILE/TRACK declarations");
         std::uint64_t total=0;
         for(const auto& source:files) {
-            if(!source.width || !source.initial.size || source.initial.size%source.width)
+            if(!source.width || !source.data_size || source.data_size%source.width)
                 throw Fault("CUE FILE requires complete nonempty sectors");
-            total+=source.initial.size;
+            total+=source.data_size;
             if(total>max_bytes)throw Fault("Combined CUE sources exceed 8 GiB");
         }
         std::uint64_t cursor=0;
@@ -234,7 +286,7 @@ class CueProvider final:public SectorProvider {
             if((i==0 || tracks[i-1].file!=track.file) && track.segment()!=0)
                 throw Fault("First CUE segment in each FILE must begin at zero");
             const auto& source=files[track.file];
-            const auto frames=source.initial.size/source.width;
+            const auto frames=source.data_size/source.width;
             const auto end=i+1<tracks.size() && tracks[i+1].file==track.file ? tracks[i+1].segment():frames;
             if(end>frames || track.index1>=end)throw Fault("CUE track data is empty, unordered or outside FILE");
             track.count=static_cast<unsigned>(end-track.index1);
@@ -269,7 +321,7 @@ class CueProvider final:public SectorProvider {
         const auto number=lba>=track.start ? std::uint64_t(track.index1)+(lba-track.start):std::uint64_t(track.index1)-(track.start-lba);
         std::ifstream stream(source.path,std::ios::binary);
         if(!stream)throw Fault("Cannot open CUE component for read");
-        stream.seekg(static_cast<std::streamoff>(number*source.width+offset));
+        stream.seekg(static_cast<std::streamoff>(source.data_offset+number*source.width+offset));
         stream.read(reinterpret_cast<char*>(output),static_cast<std::streamsize>(size));
         if(static_cast<std::size_t>(stream.gcount())!=size)throw Fault("Short CUE sector read");
     }

@@ -238,7 +238,56 @@ void paths() {
     } else std::cout<<"CUE authored symlink creation unavailable on this host\n";
 }
 }
+// An authored RIFF WAVE: PCM format, an odd-length LIST chunk the reader must
+// skip (with its pad byte), then the sample data.
+std::vector<std::uint8_t> wave(const std::vector<std::uint8_t>& data,unsigned rate=44100,unsigned format=1) {
+    std::vector<std::uint8_t> out;
+    const auto u32=[&](std::uint32_t v){for(unsigned i=0;i<4;++i)out.push_back(static_cast<std::uint8_t>(v>>(8*i)));};
+    const auto u16=[&](unsigned v){out.push_back(static_cast<std::uint8_t>(v));out.push_back(static_cast<std::uint8_t>(v>>8));};
+    const auto tag=[&](const char* id){out.insert(out.end(),id,id+4);};
+    tag("RIFF");u32(0);tag("WAVE");
+    tag("fmt ");u32(16);u16(format);u16(2);u32(rate);u32(rate*4);u16(4);u16(16);
+    tag("LIST");u32(3);out.push_back('a');out.push_back('b');out.push_back('c');out.push_back(0);
+    tag("data");u32(static_cast<std::uint32_t>(data.size()));out.insert(out.end(),data.begin(),data.end());
+    const auto riff=static_cast<std::uint32_t>(out.size()-8);
+    for(unsigned i=0;i<4;++i)out[4+i]=static_cast<std::uint8_t>(riff>>(8*i));
+    return out;
+}
+void waves() {
+    Files files;
+    const auto samples=pattern(2*2352,13,5);
+    files.write("music.wav",wave(samples));
+    const auto image=files.text("music.cue","FILE \"music.wav\" WAVE\nTRACK 01 AUDIO\nINDEX 01 00:00:00\n");
+    const auto provider=pce::open_sector_provider(image);
+    require(provider->toc().track_count==1 && provider->toc().leadout_lba==2,"CUE WAVE geometry mismatch");
+    for(unsigned lba=0;lba<2;++lba) {
+        const auto audio=provider->read_audio(lba);
+        for(unsigned i=0;i<audio.size();++i) {
+            const unsigned word=unsigned(samples[lba*2352+i*2])|(unsigned(samples[lba*2352+i*2+1])<<8);
+            require(audio[i]==(word<32768?int(word):int(word)-65536),"CUE WAVE sample mismatch");
+        }
+    }
+    // A BINARY data track followed by a WAVE audio track.
+    files.write("data.bin",pattern(2048,3,1));
+    const auto mixed_image=files.text("mixed.cue","FILE data.bin BINARY\nTRACK 01 MODE1/2048\nINDEX 01 00:00:00\n"
+        "FILE music.wav WAVE\nTRACK 02 AUDIO\nINDEX 01 00:00:00\n");
+    const auto both=pce::open_sector_provider(mixed_image);
+    require(both->toc().track_count==2 && both->toc().tracks[1].index1_lba==1 && both->read(0)[1]==4,"CUE BINARY+WAVE geometry mismatch");
+    const unsigned first=unsigned(samples[0])|(unsigned(samples[1])<<8);
+    require(both->read_audio(1)[0]==(first<32768?int(first):int(first)-65536),"CUE BINARY+WAVE sample mismatch");
+    // Refusals: a data track in a WAVE, other sample formats, partial sectors, not RIFF.
+    refuses([&]{pce::open_sector_provider(files.text("data.cue","FILE music.wav WAVE\nTRACK 01 MODE1/2048\nINDEX 01 00:00:00\n"));});
+    files.write("rate.wav",wave(samples,22050));
+    refuses([&]{pce::open_sector_provider(files.text("rate.cue","FILE rate.wav WAVE\nTRACK 01 AUDIO\nINDEX 01 00:00:00\n"));});
+    files.write("float.wav",wave(samples,44100,3));
+    refuses([&]{pce::open_sector_provider(files.text("float.cue","FILE float.wav WAVE\nTRACK 01 AUDIO\nINDEX 01 00:00:00\n"));});
+    files.write("short.wav",wave(pattern(2352+4,1,0)));
+    refuses([&]{pce::open_sector_provider(files.text("short.cue","FILE short.wav WAVE\nTRACK 01 AUDIO\nINDEX 01 00:00:00\n"));});
+    files.write("plain.wav",samples);
+    refuses([&]{pce::open_sector_provider(files.text("plain.cue","FILE plain.wav WAVE\nTRACK 01 AUDIO\nINDEX 01 00:00:00\n"));});
+    refuses([&]{pce::open_sector_provider(files.text("flac.cue","FILE music.wav FLAC\nTRACK 01 AUDIO\nINDEX 01 00:00:00\n"));});
+}
 int main() {
-    try {expected();malformed();paths();std::cout<<"CUE provider checks: "<<checks<<'\n';return 0;}
+    try {expected();malformed();paths();waves();std::cout<<"CUE provider checks: "<<checks<<'\n';return 0;}
     catch(const std::exception& error) {std::cerr<<"CUE provider test failed: "<<error.what()<<'\n';return 1;}
 }
