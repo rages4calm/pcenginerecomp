@@ -74,8 +74,10 @@ earlier buttons before the replacement runs.
 | --- | --- | --- |
 | `$E05A` | `ex_getver` | X, Y = the card's version bytes |
 | `$E05D` | `ex_setvec` | A = 0-5: vector A at `$2200+2A`; A = 6: reset hook `$2284` |
+| `$E08A` | `ex_bgon` | Sets bit 7 of the CR shadow `$20F3` |
 | `$E08D` | `ex_bgoff` | Clears bit 7 of the CR shadow `$20F3` |
 | `$E090` | `ex_spron` | Sets bit 6 of `$20F3` |
+| `$E093` | `ex_sproff` | Clears bit 6 of `$20F3` |
 | `$E096` | `ex_dspon` | Sets bits 6 and 7 of `$20F3` |
 | `$E099` | `ex_dspoff` | Clears bits 6 and 7 of `$20F3` |
 | `$E0B4` | `ex_binbcd` | A (0-99) to BCD; 100 or more sets C and leaves A |

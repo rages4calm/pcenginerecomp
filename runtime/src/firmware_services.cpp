@@ -17,6 +17,7 @@ constexpr std::array<FirmwareServiceInfo,firmware_service_count> table{{
     {"bm_free",0xE04B},{"bm_read",0xE04E},{"bm_write",0xE051},{"bm_files",0xE057},
     {"cd_fade",0xE02D},{"ad_stop",0xE042},{"ad_stat",0xE045},{"ad_read",0xE036},{"cd_read",0xE009},{"ad_trans",0xE033},{"ad_cplay",0xE03F},{"cd_base",0xE006},{"cd_play",0xE012},
     {"ex_vsync",0xE07B},{"irq_vdc",0xE889},{"irq_timer",0xE6CC},{"irq_cd",0xE74F},{"psg_bios",0xE0D8},{"ex_getfnt",0xE060},
+    {"ex_bgon",0xE08A},{"ex_sproff",0xE093},
 }};
 
 // Guest-visible primitives with the interpreter's own operation semantics.
@@ -163,7 +164,9 @@ void setvec(Routine& r) {
 void display(Routine& r,FirmwareService service) {
     r.charge(4);
     switch(service) {
+    case FirmwareService::ex_bgon: r.bit(0xF3,7,true);break;     // SMB7 $F3
     case FirmwareService::ex_bgoff: r.bit(0xF3,7,false);break;
+    case FirmwareService::ex_sproff: r.bit(0xF3,6,false);break;  // RMB6 $F3
     case FirmwareService::ex_spron: r.bit(0xF3,6,true);break;
     case FirmwareService::ex_dspon: r.bit(0xF3,6,true);r.bit(0xF3,7,true);break;
     default: r.bit(0xF3,6,false);r.bit(0xF3,7,false);break;
@@ -6192,7 +6195,8 @@ void FirmwareServices::replace(FirmwareService service,Bus& bus,Cpu& s) {
     case FirmwareService::ex_getver: getver(routine);break;
     case FirmwareService::ex_setvec: setvec(routine);break;
     case FirmwareService::ex_bgoff: case FirmwareService::ex_spron:
-    case FirmwareService::ex_dspon: case FirmwareService::ex_dspoff: display(routine,service);break;
+    case FirmwareService::ex_dspon: case FirmwareService::ex_dspoff:
+    case FirmwareService::ex_bgon: case FirmwareService::ex_sproff: display(routine,service);break;
     case FirmwareService::ex_binbcd: binbcd(routine);break;
     case FirmwareService::ma_mul8u: mul8u(routine);break;
     case FirmwareService::ex_scrsiz: case FirmwareService::ex_dotmod: mwr(routine,service);break;

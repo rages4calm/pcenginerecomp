@@ -59,7 +59,8 @@ Call run(pce::Bus& b,pce::FirmwareServices& services,pce::Cpu s,bool fast=true) 
 
 void display() {
     struct Case {std::uint16_t entry;std::uint8_t before,after;unsigned cycles;};
-    for(const auto& c:{Case{0xE08D,0xC5,0x45,18},Case{0xE090,0x05,0x45,18},Case{0xE096,0x05,0xC5,25},Case{0xE099,0xC5,0x05,25}}) {
+    for(const auto& c:{Case{0xE08D,0xC5,0x45,18},Case{0xE090,0x05,0x45,18},Case{0xE096,0x05,0xC5,25},Case{0xE099,0xC5,0x05,25},
+                             Case{0xE08A,0x45,0xC5,18},Case{0xE093,0xC5,0x85,18}}) {
         auto bus=machine();auto& b=*bus;auto services=all();
         (*b.bytes)[0x1F00F3]=c.before;
         auto s=called(c.entry);s.p=pce::C|pce::N;s.a=0x5A;
