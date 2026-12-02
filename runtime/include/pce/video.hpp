@@ -26,6 +26,10 @@ struct Vce {
 struct VideoFrame {
     unsigned width=0, height=0;
     std::vector<std::uint8_t> rgb;
+    // Image pixels per game pixel (#176): a port renderer that draws its view at
+    // 4x sets 4, so display shaders place scanlines and LCD cells per game
+    // pixel instead of per image pixel. 1 to 8; guest frames are 1.
+    unsigned pixel_scale=1;
 };
 
 // Standard RGB keeps the existing floor(three-bit-channel * 255 / 7)

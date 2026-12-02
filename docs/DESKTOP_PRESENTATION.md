@@ -184,7 +184,17 @@ The original HLSL source builds into the checked-in SPIR-V and DXIL header.
 Consumers can tune or extend that pass in their source SDK. Standard consumer
 builds use the embedded header and require no shader compiler. Regenerate or
 verify the header with the DirectX Shader Compiler. The embedded outputs were
-generated with DXC 1.8.0.5123 (3f85295cf).
+generated with DXC 1.8.2505.32 (b106a961d), from the official release
+v1.8.2505.1 (`dxc_2025_07_14.zip`, SHA256
+`9ad895a6b039e3a8f8c22a1009f866800b840a74b50db9218d13319e215ea8a4`). Before the
+#176 change it rebuilt the previous bytecode with pixel-identical output on
+Direct3D 12 and Vulkan for all seven presets.
+
+A port renderer that draws its view larger than the game's pixels sets
+`VideoFrame::pixel_scale` (1 to 8) on the frame it returns. The shader then
+places scanlines and LCD cells, and fades them as the picture shrinks, per game
+pixel. Sampling and Smooth stay per image pixel, so a 4x image keeps its
+detail; at 4x Smooth therefore looks like Sharp by design.
 
 ```
 python scripts/build_display_shader.py

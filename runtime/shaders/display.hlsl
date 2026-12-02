@@ -12,7 +12,7 @@ SamplerState frame_sampler : register(s0, space2);
 cbuffer Presentation : register(b0, space3) {
     float4 settings; // CRT, smooth reconstruction, LCD grid, color effect
     float4 effects; // scanline, phosphor mask, LCD grid, vignette strengths
-    float4 color; // brightness, saturation, dedither, reserved
+    float4 color; // brightness, saturation, dedither, image pixels per game pixel (#176)
 };
 
 // Dedither (#109): pce/dedither.hpp defines this rule on the CPU and the two
@@ -55,6 +55,11 @@ float4 main(
     float2 size = float2(width, height);
     float2 texel = uv * size - 0.5;
     float2 footprint = clamp(fwidth(texel), 0.00390625, 1.0);
+    // Scanlines and LCD cells follow game pixels (#176). A port image drawn at
+    // 4x would otherwise get four of each per game pixel, which average away.
+    // Sampling stays per image pixel, so detailed art keeps its detail.
+    float2 game = uv * size / max(color.w, 1.0) - 0.5;
+    float2 game_footprint = clamp(fwidth(game), 0.00390625, 1.0);
 
     // Preserve the center of each texel while limiting the blend to one
     // output pixel around its edge. Downscaling uses normal bilinear samples.
@@ -81,16 +86,16 @@ float4 main(
     }
 
     if (settings.x > 0.5) {
-        float scanline = 0.5 + 0.5 * cos(6.28318530718 * texel.y);
-        float strength = (1.0 - smoothstep(0.35, 0.75, footprint.y)) * effects.x;
+        float scanline = 0.5 + 0.5 * cos(6.28318530718 * game.y);
+        float strength = (1.0 - smoothstep(0.35, 0.75, game_footprint.y)) * effects.x;
         float2 centered = 2.0 * uv - 1.0;
         float vignette = saturate(1.0 - effects.w * dot(centered * centered, centered * centered));
         rgb *= (1.0 - strength * (1.0 - scanline)) * vignette;
     }
     if (settings.z > 0.5) {
-        float2 distance_to_center = abs(frac(texel + 0.5) - 0.5);
+        float2 distance_to_center = abs(frac(game + 0.5) - 0.5);
         float2 grid = smoothstep(0.28, 0.5, distance_to_center);
-        float strength = (1.0 - smoothstep(0.25, 0.75, max(footprint.x, footprint.y))) * effects.z;
+        float strength = (1.0 - smoothstep(0.25, 0.75, max(game_footprint.x, game_footprint.y))) * effects.z;
         rgb *= 1.0 - strength * max(grid.x, grid.y);
     }
     if (settings.w == 1.0) {

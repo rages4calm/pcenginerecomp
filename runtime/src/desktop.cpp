@@ -122,6 +122,7 @@ struct DesktopHost::Impl {
     SDL_GPUDevice* gpu=nullptr;
     SDL_GPUShader* shader=nullptr;
     SDL_GPURenderState* shader_state=nullptr;
+    unsigned pixel_scale=1;  // Of the uploaded image (#176)
 #endif
     void pulse(std::array<unsigned,12>& pending,std::uint16_t mask) {
         // An event can arrive just before a frame completes. Two boundaries
@@ -266,6 +267,7 @@ struct DesktopHost::Impl {
         const auto pixels=std::uint64_t(frame.width)*frame.height;
         if(!pixels || pixels>MAX_DISPLAY_PIXELS || frame.width>8192 || frame.height>8192 ||
            frame.rgb.size()!=pixels*3)throw Fault("invalid desktop RGB frame");
+        if(frame.pixel_scale<1 || frame.pixel_scale>8)throw Fault("desktop frame pixel scale requires 1..8");
         if(frame.width!=width || frame.height!=height) {
             if(texture){SDL_DestroyTexture(texture);texture=nullptr;}
             texture=SDL_CreateTexture(renderer,SDL_PIXELFORMAT_RGB24,SDL_TEXTUREACCESS_STREAMING,
@@ -276,6 +278,7 @@ struct DesktopHost::Impl {
             width=frame.width;height=frame.height;
         }
         checked(SDL_UpdateTexture(texture,nullptr,frame.rgb.data(),static_cast<int>(frame.width*3)),"upload desktop frame");
+        if(frame.pixel_scale!=pixel_scale) {pixel_scale=frame.pixel_scale;update_shader_parameters();}
     }
     void effect_stats(const PresentationStamp* stamp, const PresentationAdmission* admission=nullptr) {
         stats.presentation_sequence=stamp ? stamp->sequence:0;
@@ -460,7 +463,7 @@ struct DesktopHost::Impl {
             shader_parameters.scanline/100.0f,shader_parameters.mask/100.0f,
             shader_parameters.grid/100.0f,shader_parameters.vignette/100.0f,
             shader_parameters.brightness/100.0f,shader_parameters.saturation/100.0f,
-            shader_parameters.dedither/100.0f,0.0f,
+            shader_parameters.dedither/100.0f,static_cast<float>(pixel_scale),
         };
         checked(SDL_SetGPURenderStateFragmentUniforms(shader_state,0,uniforms.data(),sizeof(uniforms)),
                 "set display shader uniforms");
