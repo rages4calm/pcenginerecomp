@@ -89,6 +89,8 @@ struct DesktopHost::Impl {
     std::uint64_t display_deadline=0;
     ShaderParameters shader_parameters;
     PresentationEffectSettings effect_settings;
+    std::optional<DisplayPalette> display_palette;
+    std::vector<std::uint8_t> paletted;  // Reused upload buffer for display_palette.
     // Host-only frame history, bounded by the same RGB extent as presentation.
     // The gap bound rejects discontinuities; it does not assume a refresh rate.
     PresentationEffects effects{UINT64_C(1)<<22};
@@ -277,7 +279,14 @@ struct DesktopHost::Impl {
             checked(SDL_SetTextureBlendMode(texture,SDL_BLENDMODE_NONE),"disable texture blending");
             width=frame.width;height=frame.height;
         }
-        checked(SDL_UpdateTexture(texture,nullptr,frame.rgb.data(),static_cast<int>(frame.width*3)),"upload desktop frame");
+        const std::uint8_t* pixels_rgb=frame.rgb.data();
+        if(display_palette) {
+            VideoFrame shown{frame.width,frame.height,std::move(paletted),frame.pixel_scale};
+            shown.rgb.assign(frame.rgb.begin(),frame.rgb.end());
+            apply_display_palette(*display_palette,shown);
+            paletted=std::move(shown.rgb);pixels_rgb=paletted.data();
+        }
+        checked(SDL_UpdateTexture(texture,nullptr,pixels_rgb,static_cast<int>(frame.width*3)),"upload desktop frame");
         if(frame.pixel_scale!=pixel_scale) {pixel_scale=frame.pixel_scale;update_shader_parameters();}
     }
     void effect_stats(const PresentationStamp* stamp, const PresentationAdmission* admission=nullptr) {
@@ -458,7 +467,8 @@ struct DesktopHost::Impl {
     void update_shader_parameters() {
 #if SDL_VERSION_ATLEAST(3,4,0)
         if(!shader_state)return;
-        const std::array<float,12> uniforms{
+        const auto tint=ShaderParameters::temperature_tint(shader_parameters.temperature);
+        const std::array<float,20> uniforms{
             (effect==DisplayShader::crt || effect==DisplayShader::crt_mask) ? 1.0f:0.0f,
             effect==DisplayShader::smooth ? 1.0f:0.0f,
             effect==DisplayShader::lcd ? 1.0f:0.0f,
@@ -467,6 +477,8 @@ struct DesktopHost::Impl {
             shader_parameters.grid/100.0f,shader_parameters.vignette/100.0f,
             shader_parameters.brightness/100.0f,shader_parameters.saturation/100.0f,
             shader_parameters.dedither/100.0f,static_cast<float>(pixel_scale),
+            shader_parameters.contrast/100.0f,100.0f/static_cast<float>(shader_parameters.gamma),0.0f,0.0f,
+            tint[0],tint[1],tint[2],0.0f,
         };
         checked(SDL_SetGPURenderStateFragmentUniforms(shader_state,0,uniforms.data(),sizeof(uniforms)),
                 "set display shader uniforms");
@@ -524,6 +536,7 @@ DesktopHost::DesktopHost(const DesktopOptions& options):impl_(std::make_unique<I
     auto& p=*impl_;
     p.shader_parameters=options.shader_parameters;
     p.effect_settings=options.effect_settings;
+    p.display_palette=options.display_palette;
     p.windowed_extent={256*options.scale,240*options.scale};
     p.input=options.input_profile.empty() ? default_desktop_input_profile():read_desktop_input_profile(options.input_profile);
     if(p.input.hotkeys.gamepad_index>=0) {

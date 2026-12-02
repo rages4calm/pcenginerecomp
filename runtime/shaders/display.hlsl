@@ -13,6 +13,8 @@ cbuffer Presentation : register(b0, space3) {
     float4 settings; // CRT, smooth reconstruction, LCD grid, color effect
     float4 effects; // scanline, phosphor mask, LCD grid, vignette strengths
     float4 color; // brightness, saturation, dedither, image pixels per game pixel (#176)
+    float4 grade; // contrast, 1/gamma
+    float4 tint; // white-point multipliers for the colour temperature
 };
 
 // Dedither (#109): pce/dedither.hpp defines this rule on the CPU and the two
@@ -110,5 +112,7 @@ float4 main(
                       column == 2.0 ? 1.0 : 1.0-effects.y);
     }
     rgb = saturate(lerp(dot(rgb, float3(0.299, 0.587, 0.114)).xxx, rgb, color.y) * color.x);
+    // Monitor grade: contrast around mid-grey, gamma, then white point.
+    rgb = pow(saturate((rgb - 0.5) * grade.x + 0.5), grade.y) * tint.rgb;
     return float4(rgb, 1.0) * vertex_color;
 }

@@ -3,6 +3,7 @@
 #include "pce/desktop_input.hpp"
 #include "pce/video.hpp"
 #include "pce/shader_parameters.hpp"
+#include "pce/display_palette.hpp"
 #include "pce/presentation_effects.hpp"
 #include <cstdint>
 #include <functional>
@@ -32,6 +33,8 @@ struct DesktopOptions {
     std::string input_profile;
     ShaderParameters shader_parameters;
     PresentationEffectSettings effect_settings;
+    // Presentation-only VCE palette for displayed frames (never guest frames).
+    std::optional<DisplayPalette> display_palette;
     // #154. vsync: presents wait for the display's vblank (no tearing); the
     // guest is still paced by its own clock. display_paced: present once per
     // display refresh (implies vsync and requires pacing); see pace().
