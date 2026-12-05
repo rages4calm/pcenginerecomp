@@ -180,9 +180,18 @@ timer or VDC handler) is part of the table. The status and final report count
 `called_out`. An interrupt handler service (`irq_vdc`) is entered at its
 vector target and ends with `RTI`, which restores the flags including T.
 
-Suspensions are host state and are not serialized. After a checkpoint restore
-taken inside a handler, the RTI lands on the card PC and, with a BIOS present,
-the real routine finishes the call from identical machine state. The verifier
+Open suspensions travel in checkpoints, quick saves and playtest marks (#202).
+The host state then carries a separately tagged section, `PCEFWSUS` schema 1,
+with up to 16 entries of service, card PC, SP and open calls. The file schema
+is 3, or 4 together with a title-adapter section. A checkpoint saved with no
+open suspension keeps its earlier byte-identical schema 1 or 2.
+
+On load, each suspension must name a service this run enables. It is restored
+on a copy before anything live changes. The handler's RTI then resumes the
+replacement exactly as the continuous run would. That matters most for
+card-data runs, which have no real routine to finish the call: before #202, a
+state saved during a CD or ADPCM wait stopped at unreplaced card code there.
+The verifier
 compares only calls that the real routine finished without an interrupt; for
 interrupted calls the evidence is a replace-mode run against the real run.
 

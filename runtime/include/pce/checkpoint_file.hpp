@@ -15,6 +15,13 @@ struct CheckpointAdapterState {
     std::string binding_sha256;
     std::vector<std::uint8_t> state;
 };
+// An open resumable System Card routine (#202), as FirmwareSuspension holds it.
+struct CheckpointFirmwareSuspension {
+    std::uint8_t service=0;
+    std::uint16_t pc=0;
+    std::uint8_t sp=0, depth=0;
+    bool operator==(const CheckpointFirmwareSuspension&) const=default;
+};
 // Host recipe cursors, never native pointers, file handles or SDL objects.
 struct CheckpointHostState {
     std::array<std::uint16_t,5> scripted{}, remote{};
@@ -22,6 +29,9 @@ struct CheckpointHostState {
     std::uint64_t source_wav_frames=0;
     std::uint64_t next_poll=0;
     std::optional<CheckpointAdapterState> adapter;
+    // Empty in every checkpoint saved outside a suspended firmware wait, which
+    // then keeps its earlier byte-identical format (schema 1 or 2).
+    std::vector<CheckpointFirmwareSuspension> firmware_suspensions;
 };
 struct CheckpointFile {
     std::unique_ptr<MachineCheckpoint> machine;

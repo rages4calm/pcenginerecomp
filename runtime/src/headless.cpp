@@ -1075,6 +1075,23 @@ int main(int argc, char** argv) {
         };
         if(!card_boot)bus.set_recorder_profile(legacy_recorder?pce::RecorderProfile::pcehawk_2_3_1:pce::RecorderProfile::hardware);
         pce::FirmwareServices firmware;
+        // #202: open firmware suspensions in and out of checkpoint host state.
+        const auto saved_suspensions=[&] {
+            std::vector<pce::CheckpointFirmwareSuspension> out;
+            for(const auto& entry:firmware.suspensions())
+                out.push_back({static_cast<std::uint8_t>(entry.service),entry.pc,entry.sp,entry.depth});
+            return out;
+        };
+        // Validated on a copy, so a refused file leaves the live services unchanged.
+        const auto restored_services=[&](const std::vector<pce::CheckpointFirmwareSuspension>& saved) {
+            std::vector<pce::FirmwareSuspension> list;
+            for(const auto& entry:saved) {
+                if(entry.service>=pce::firmware_service_count)throw pce::Fault("checkpoint firmware suspension names an unknown service");
+                list.push_back({static_cast<pce::FirmwareService>(entry.service),entry.pc,entry.sp,entry.depth});
+            }
+            auto copy=firmware;copy.restore_suspensions(list);
+            return copy;
+        };
         if(firmware_services_arg) {
             std::string_view list(firmware_services_arg);
             while(!list.empty()) {
@@ -1725,6 +1742,7 @@ int main(int argc, char** argv) {
             host_state.next_poll=next_poll;
             if(title_adapter_enabled)host_state.adapter=pce::CheckpointAdapterState{
                 title_adapter.binding_digest(),title_adapter.checkpoint_state()};
+            host_state.firmware_suspensions=saved_suspensions();
             const auto file=pce::save_checkpoint_file(path,checkpoint_identity,bus,s,host_state);
             return checkpoint_metadata(file,bus,s);
         };
@@ -1746,6 +1764,7 @@ int main(int argc, char** argv) {
             if(tick_allowance>std::numeric_limits<std::uint64_t>::max()-file.machine->cpu.ticks)
                 throw pce::Fault("checkpoint tick allowance overflows");
             const auto reply=checkpoint_metadata(file,file.machine->bus,file.machine->cpu);
+            auto services=restored_services(file.host.firmware_suspensions);
             if(title_audit) {
                 // Prepare diagnostics on a private copy before any live commit.
                 // An incomplete audit is never proof that import completed.
@@ -1767,6 +1786,7 @@ int main(int argc, char** argv) {
             checkpoint_origin_cpu=file.machine->cpu;checkpoint_origin_frame=file.machine->bus.vdc.video.sequence();
             checkpoint_pending_pcm=file.machine->bus.pcm.queued_frames();checkpoint_source_wav=file.host.source_wav_frames;
             bus=std::move(file.machine->bus);s=file.machine->cpu;
+            firmware=std::move(services);
             if(title_adapter_enabled)title_adapter.commit_restore(file.host.adapter->state);
             for(unsigned slot=0;slot<5;++slot)pressed[slot]=file.host.scripted[slot];
             input_applied=static_cast<std::size_t>(file.host.input_applied);
@@ -1798,6 +1818,7 @@ int main(int argc, char** argv) {
             state.source_wav_frames=wave ? wave->frames():0;state.next_poll=next_poll;
             if(title_adapter_enabled)state.adapter=pce::CheckpointAdapterState{
                 title_adapter.binding_digest(),title_adapter.checkpoint_state()};
+            state.firmware_suspensions=saved_suspensions();
             return state;
         };
         const auto quick_save=[&] {
@@ -1821,6 +1842,7 @@ int main(int argc, char** argv) {
                 title_adapter.binding_digest(),static_cast<std::uint32_t>(title_adapter.checkpoint_state().size())};
             // Validates the whole file against this build before anything live changes.
             auto file=pce::load_checkpoint_file(slot,quick_identity,bus,{},title_binding ? &*title_binding:nullptr);
+            auto services=restored_services(file.host.firmware_suspensions);
             // BRAM is the memory card, not the console: keep the current saves,
             // so a session's BRAM export never goes back in time.
             std::vector<std::uint8_t> card;
@@ -1832,6 +1854,7 @@ int main(int argc, char** argv) {
             const auto old_frame=bus.vdc.video.sequence();
             if(dev)dev->restore_input_masks(file.host.remote);
             bus=std::move(file.machine->bus);s=file.machine->cpu;
+            firmware=std::move(services);
             if(!card.empty() && bus.cd.enabled)bus.load(0xF7u<<13,card.data(),card.size());
             if(title_adapter_enabled)title_adapter.commit_restore(file.host.adapter->state);
             for(unsigned slot_index=0;slot_index<5;++slot_index)pressed[slot_index]=file.host.scripted[slot_index];

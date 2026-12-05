@@ -84,9 +84,18 @@ public:
     // Each run is one service retirement: no native or interpreted step.
     void replace(FirmwareService,Bus&,Cpu&);
     std::uint64_t calls(FirmwareService service) const {return calls_[index(service)];}
-    // Host state, not serialized: after a checkpoint restore mid-suspension the
-    // RTI lands on the card PC and the real routine (BIOS present) finishes.
+    // Open suspensions travel in checkpoints (#202): restoring them lets the
+    // replacement resume exactly as the continuous run would, which a
+    // card-data run needs (there is no real routine to finish the call).
     const std::vector<FirmwareSuspension>& suspensions() const {return suspensions_;}
+    // At most 16, each of an enabled service; anything else throws, unchanged.
+    void restore_suspensions(const std::vector<FirmwareSuspension>& value) {
+        if(value.size()>16)throw Fault("checkpoint holds too many firmware suspensions");
+        for(const auto& entry:value)
+            if(index(entry.service)>=firmware_service_count || !enabled(entry.service))
+                throw Fault("checkpoint firmware suspension names a service this run does not enable");
+        suspensions_=value;
+    }
     void drop_suspensions(std::size_t keep) {if(suspensions_.size()>keep)suspensions_.resize(keep);}
     std::uint64_t suspended() const {return suspended_;}
     std::uint64_t called_out() const {return called_out_;}

@@ -1,5 +1,6 @@
 #include "pce/runtime.hpp"
 #include "pce/checkpoint.hpp"
+#include "pce/checkpoint_file.hpp"
 #include "pce/firmware_services.hpp"
 #include "pce/sector.hpp"
 #include "pce/boot_state.hpp"
@@ -515,6 +516,75 @@ void resumable_ad_read() {
             "interrupts were not taken inside ad_read, or a suspension stayed open");
     for(unsigned i=0;i<200;++i)require(ram(b,0x2400+i)==expected[i],"interrupted ad_read bytes differ");
 }
+// #202: a checkpoint saved while ad_read is suspended (an interrupt handler is
+// running) restores the suspension, so the card-data run resumes the routine
+// and finishes exactly as the continuous run did. Without it the handler's RTI
+// lands on card code that card data cannot run.
+void suspension_survives_checkpoint() {
+    const auto device=[] {
+        auto bus=machine();bus->kind[0xFF]=pce::BankKind::io;bus->enable_cd_control();bus->enable_adpcm();
+        bus->enable_interrupts();bus->card_data_only=true;
+        for(unsigned i=0;i<200;++i)bus->adpcm.ram[0x100+i]=static_cast<std::uint8_t>(i*5+1);
+        const std::uint8_t vectors[]={0x00,0x30};bus->load(0x1FFA,vectors,2);
+        const std::uint8_t handler[]={0x8D,0x03,0x14,0x40};bus->load(0x1F1000,handler,4);
+        set_args(*bus,200,0x2400,0x0100,0x0000);
+        return bus;
+    };
+    auto bus=device();auto& b=*bus;auto services=all();
+    auto s=called(0xE036);caller(b,s);
+    b.write(s,0x0C00,0x01);b.write(s,0x0C01,0x01);b.write(s,0x1402,0x03);
+    b.firmware=&services;
+    unsigned steps=0;
+    while(!(s.pc==0x3000 && services.suspensions().size()==1)) {
+        require(++steps<100000,"ad_read was never interrupted");
+        require(pce::step(b,s,forever,pce::ExecutionPolicy::hybrid)==pce::Exit::executed,"ad_read step failed");
+    }
+    pce::CheckpointHostState host;
+    for(const auto& entry:services.suspensions())
+        host.firmware_suspensions.push_back({static_cast<std::uint8_t>(entry.service),entry.pc,entry.sp,entry.depth});
+    const auto path=std::filesystem::temp_directory_path()/"pce-suspension-202.pcec";
+    std::filesystem::remove(path);
+    const std::string identity(64,'a');
+    (void)pce::save_checkpoint_file(path,identity,b,s,host);
+    // The continuous run's result.
+    while(s.pc!=0x4003) {
+        require(++steps<200000,"continuous ad_read never returned");
+        require(pce::step(b,s,forever,pce::ExecutionPolicy::hybrid)==pce::Exit::executed,"continuous ad_read step failed");
+    }
+    std::vector<std::uint8_t> expected;for(unsigned i=0;i<200;++i)expected.push_back(ram(b,0x2400+i));
+    const auto expected_a=s.a;
+    b.firmware=nullptr;
+    // Restore in a fresh host: the file is schema 3 and carries the suspension.
+    for(const bool restore:{true,false}) {
+        auto fresh=device();auto fresh_services=all();fresh->firmware=&fresh_services;
+        auto file=pce::load_checkpoint_file(path,identity,*fresh);
+        require(file.host.firmware_suspensions==host.firmware_suspensions,"checkpoint lost the firmware suspension");
+        std::vector<pce::FirmwareSuspension> list;
+        for(const auto& entry:file.host.firmware_suspensions)
+            list.push_back({static_cast<pce::FirmwareService>(entry.service),entry.pc,entry.sp,entry.depth});
+        if(restore)fresh_services.restore_suspensions(list);
+        auto& rb=file.machine->bus;auto rs=file.machine->cpu;
+        rb.firmware=&fresh_services;
+        bool faulted=false;unsigned more=0;
+        try {
+            while(rs.pc!=0x4003) {
+                require(++more<200000,"restored ad_read never returned");
+                require(pce::step(rb,rs,forever,pce::ExecutionPolicy::hybrid)==pce::Exit::executed,"restored ad_read step failed");
+            }
+        } catch(const pce::Fault&) {faulted=true;}
+        rb.firmware=nullptr;
+        if(restore) {
+            require(!faulted && rs.a==expected_a,"restored suspension did not finish ad_read");
+            for(unsigned i=0;i<200;++i)require(ram(rb,0x2400+i)==expected[i],"restored ad_read bytes differ from the continuous run");
+        } else require(faulted,"without its suspension a card-data restore should stop, not guess");
+    }
+    // A suspension naming a service this run does not enable is refused, unchanged.
+    pce::FirmwareServices none;
+    bool refused=false;
+    try{none.restore_suspensions({{pce::FirmwareService::ad_read,0xF400,0xEE,0}});}catch(const pce::Fault&){refused=true;}
+    require(refused && none.suspensions().empty(),"a suspension of an unenabled service was accepted");
+    std::filesystem::remove(path);
+}
 // CD/ADPCM routines that never wait on the drive. Cycles from the instruction
 // table: TRB abs 7, and Z after TRB is the result's (the HuC6280 rule).
 void cd_adpcm_status() {
@@ -790,7 +860,7 @@ void verifier() {
 
 int main() {
     try {
-        display();getver();setvec();binbcd();mul8u();vdc_routines();sprite_routines();screen_mode();palette_command();div16u();joysns();backup_ram();cd_adpcm_status();resumable_ad_read();cd_read_sectors();cd_base_modes();vsync_and_vdc_handler();timer_handler();psg_dispatch();getfnt_rejects();card_data_only();unreplaced_coverage();boot_state_cycle();restore_keeps_services();refusals();verifier();
+        display();getver();setvec();binbcd();mul8u();vdc_routines();sprite_routines();screen_mode();palette_command();div16u();joysns();backup_ram();cd_adpcm_status();resumable_ad_read();suspension_survives_checkpoint();cd_read_sectors();cd_base_modes();vsync_and_vdc_handler();timer_handler();psg_dispatch();getfnt_rejects();card_data_only();unreplaced_coverage();boot_state_cycle();restore_keeps_services();refusals();verifier();
         std::cout<<"firmware service checks: "<<checks<<'\n';
         return 0;
     } catch(const std::exception& error) {
