@@ -6292,8 +6292,40 @@ std::optional<FirmwareComparison> FirmwareVerifier::after(Bus& bus,Cpu& s) {
     detach_firmware_log();
     c.real=s;
     const auto index=static_cast<unsigned>(c.service);
+    // The whole interval, replayed: rewind to the entry and run the machine
+    // with only this service replaced, through every interrupt and handler the
+    // real run took and every game hook the replacement hands control to,
+    // until the same return. Everything else (other card code, handlers, game
+    // code) runs as it did for real, so any difference is this replacement's.
+    // Scripted input re-applies by tick at each boundary, as in the host loop.
+    const auto replay_interval=[&] {
+        const auto real_end=encode_checkpoint(bus,s);
+        restore_checkpoint(bus,s,state.start);
+        FirmwareServices only;only.enable(c.service);
+        auto* const host_services=bus.firmware;bus.firmware=&only;
+        attach_firmware_log(bus,s,&c.replaced_accesses);
+        bool back=false;
+        try {
+            for(std::uint64_t steps=0;steps<max_steps_;++steps) {
+                if(s.pc==state.return_pc && s.sp==state.return_sp && s.mpr[7]==c.entry.mpr[7] && steps){back=true;break;}
+                if(bus.service_boundary)bus.service_boundary->before_instruction(s);
+                if(step(bus,s,std::numeric_limits<std::uint64_t>::max(),ExecutionPolicy::hybrid)!=Exit::executed)break;
+            }
+        } catch(...) {detach_firmware_log();bus.firmware=host_services;restore_checkpoint(bus,s,real_end);active_.reset();throw;}
+        detach_firmware_log();bus.firmware=host_services;
+        c.replaced=s;c.scope="interval";
+        restore_checkpoint(bus,s,real_end);
+        if(!back) {c.result="mismatched";c.difference="replaced interval did not return to the caller";return;}
+        c.difference=difference(c);
+        c.result=c.difference.empty() ? "matched":"mismatched";
+    };
     if(!returned) c.result="unreturned";
-    else if(s.irq_entries!=state.irq_entries) c.result="interrupted";
+    else if(s.irq_entries!=state.irq_entries) {
+        // A non-resumable replacement defers interrupts to its return by
+        // design, so only a resumable one models the real interrupt timing.
+        if(resumable_step(c.service))replay_interval();
+        else c.result="interrupted";
+    }
     else {
         const auto real_end=encode_checkpoint(bus,s);
         restore_checkpoint(bus,s,state.start);
@@ -6310,8 +6342,10 @@ std::optional<FirmwareComparison> FirmwareVerifier::after(Bus& bus,Cpu& s) {
         restore_checkpoint(bus,s,real_end);
         // A replacement that handed control to a game hook (or card code another
         // milestone covers) cannot finish inside the comparison: not comparable.
-        if(services_.called_out()!=calls_out) c.result="called_out";
-        else {
+        if(services_.called_out()!=calls_out) {
+            c.replaced_accesses.clear();
+            replay_interval();
+        } else {
             c.difference=difference(c);
             c.result=c.difference.empty() ? "matched":"mismatched";
         }
@@ -6336,7 +6370,7 @@ std::string FirmwareVerifier::status_json() const {
 std::string firmware_comparison_json(const FirmwareComparison& c) {
     std::ostringstream json;
     json<<"{\"sequence\":"<<c.sequence<<",\"service\":\""<<firmware_service_info(c.service).name<<"\",\"result\":\""<<c.result
-        <<"\",\"entry_ticks\":"<<c.entry.ticks<<",\"real_steps\":"<<c.real_steps<<",\"entry\":";
+        <<"\",\"scope\":\""<<c.scope<<"\",\"entry_ticks\":"<<c.entry.ticks<<",\"real_steps\":"<<c.real_steps<<",\"entry\":";
     cpu_json(json,c.entry,c.entry);json<<",\"real\":";cpu_json(json,c.real,c.entry);
     if(c.result=="matched"||c.result=="mismatched") {json<<",\"replaced\":";cpu_json(json,c.replaced,c.entry);}
     json<<",\"real_effects\":"<<effects(c.real_accesses).size();
