@@ -192,8 +192,8 @@ replacement exactly as the continuous run would. That matters most for
 card-data runs, which have no real routine to finish the call: before #202, a
 state saved during a CD or ADPCM wait stopped at unreplaced card code there.
 The verifier
-compares only calls that the real routine finished without an interrupt; for
-interrupted calls the evidence is a replace-mode run against the real run.
+compares interrupted calls of resumable services as whole intervals, handlers
+included (see above).
 
 ## Card data: the BIOS at build time only (#129)
 
@@ -322,9 +322,28 @@ JSONL record with `result`:
 | --- | --- |
 | `matched` | Identical effect |
 | `mismatched` | The first differing field in `difference`, with both access lists |
-| `interrupted` | The real routine took an interrupt; not comparable, not counted as verified |
+| `interrupted` | A non-resumable routine took an interrupt; not comparable, not counted as verified |
 | `unreturned` | No return within the step bound (20,000,000 interpreted steps) |
-| `called_out` | The replacement handed control to a game hook or unmodeled code; not comparable |
+| `called_out` | No longer produced: such calls are now compared as intervals (below) |
+
+Each record has a `scope`:
+
+- **`call`**: the replacement was compared on its own. This is used when the
+  real routine finished without an interrupt.
+- **`interval`**: the whole span from entry to return was compared, and the
+  result is `matched` or `mismatched`. This is used for a resumable service
+  that the real routine finished after taking an interrupt, and for a
+  replacement that hands control to a game hook. The verifier rewinds to the
+  entry and replays the machine with only that service replaced, until the same
+  return. The interrupts it takes, the real handlers and other card code, and
+  the game hooks it calls all run as they did for real, and scripted input is
+  re-applied by tick at each boundary. The end state and the ordered list of
+  effects therefore cover the handlers too, and any difference belongs to that
+  service.
+  - The resumable services are the CD/ADPCM routines, `ex_vsync`, `psg_bios`,
+    `ex_getfnt` and the three interrupt handlers.
+  - A non-resumable replacement defers interrupts to its return by design, so
+    its interrupted calls stay `interrupted`.
 
 The final report's `firmware_services` carries the per-service counts. A
 consumer qualifies its service set on its own routes: a service is verified for

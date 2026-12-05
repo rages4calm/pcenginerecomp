@@ -856,11 +856,65 @@ void verifier() {
     auto s=called(0xE096);s.mpr[7]=2;idle.begin(b,s);
     require(!idle.active(),"verifier opened a call at another MPR7");
 }
+// An interrupted call is compared as a whole interval: ex_vsync's card code is
+// authored here from the instructions the replacement models, the VBlank
+// interrupt runs an authored game handler that bumps $2241, and the verifier
+// replays entry to return with only ex_vsync replaced. A changed instruction in
+// the authored "real" code must show up as a mismatch.
+void verifier_interval() {
+    const auto run=[](bool altered) {
+        auto bus=machine();auto& b=*bus;
+        pce::FirmwareServices services;services.enable(pce::FirmwareService::ex_vsync);
+        b.kind[0xFF]=pce::BankKind::io;b.enable_video();b.enable_interrupts();
+        const std::uint8_t jump[]={0x4C,0xCE,0xE3};b.load(0x007B,jump,3);  // $E07B: JMP $E3CE
+        const std::uint8_t wait[]={
+            0x9F,0xF5,0x0E,        // $E3CE BBS1 $F5,$E3DF
+            0x58,                  // $E3D1 CLI
+            0xBF,0xF3,0x02,        // $E3D2 BBS3 $F3,$E3D7
+            0x44,0x11,             // $E3D5 BSR $E3E8
+            0xAD,0x41,0x22,        // $E3D7 LDA $2241
+            0xCD,0x41,0x22,        // $E3DA CMP $2241
+            0xF0,0xFB,             // $E3DD BEQ $E3DA
+            0x60};                 // $E3DF RTS
+        b.load(0x03CE,wait,sizeof wait);
+        const std::uint8_t enable[]={
+            0xB7,0xF3,             // $E3E8 SMB3 $F3
+            0x80,0x02,0xEA,0xEA,   // $E3EA BRA $E3EE (two filler bytes)
+            0xA9,0x05,             // $E3EE LDA #$05
+            0x85,static_cast<std::uint8_t>(altered ? 0xF8:0xF7),  // $E3F0 STA $F7 (altered: $F8)
+            0x8D,0x00,0x00,        // $E3F2 STA $0000
+            0xA5,0xF3,             // $E3F5 LDA $F3
+            0x8D,0x02,0x00,        // $E3F7 STA $0002
+            0x60};                 // $E3FA RTS
+        b.load(0x03E8,enable,sizeof enable);
+        const std::uint8_t vector[]={0x00,0x30};b.load(0x1FF8,vector,2);  // IRQ1 -> $3000 (game RAM)
+        const std::uint8_t handler[]={0xAD,0x00,0x00,0xEE,0x41,0x22,0x40};  // LDA $0000 (ack); INC $2241; RTI
+        b.load(0x1F1000,handler,sizeof handler);
+        auto s=called(0xE07B);caller(b,s);
+        b.write(s,0x1402,0x05);  // IRQ1 only.
+        pce::FirmwareVerifier verify(services,2000000);
+        for(unsigned steps=0;;++steps) {
+            require(steps<2000000,"interval verification never finished");
+            verify.begin(b,s);
+            require(pce::step(b,s,forever,pce::ExecutionPolicy::interpreter_only)==pce::Exit::executed,"real ex_vsync stopped");
+            if(auto out=verify.after(b,s)) {
+                require(s.pc==0x4003 && ram(b,0x2241)==1,"the run did not continue on the real routine");
+                return *out;
+            }
+        }
+    };
+    const auto same=run(false);
+    require(same.real.irq_entries>same.entry.irq_entries,"the authored wait took no interrupt");
+    require(same.scope=="interval" && same.result=="matched",("interrupted ex_vsync: "+same.difference).c_str());
+    require(pce::firmware_comparison_json(same).find("\"scope\":\"interval\"")!=std::string::npos,"comparison JSON lacks its scope");
+    const auto changed=run(true);
+    require(changed.scope=="interval" && changed.result=="mismatched","an altered real routine was not reported");
+}
 }
 
 int main() {
     try {
-        display();getver();setvec();binbcd();mul8u();vdc_routines();sprite_routines();screen_mode();palette_command();div16u();joysns();backup_ram();cd_adpcm_status();resumable_ad_read();suspension_survives_checkpoint();cd_read_sectors();cd_base_modes();vsync_and_vdc_handler();timer_handler();psg_dispatch();getfnt_rejects();card_data_only();unreplaced_coverage();boot_state_cycle();restore_keeps_services();refusals();verifier();
+        display();getver();setvec();binbcd();mul8u();vdc_routines();sprite_routines();screen_mode();palette_command();div16u();joysns();backup_ram();cd_adpcm_status();resumable_ad_read();suspension_survives_checkpoint();cd_read_sectors();cd_base_modes();vsync_and_vdc_handler();timer_handler();psg_dispatch();getfnt_rejects();card_data_only();unreplaced_coverage();boot_state_cycle();restore_keeps_services();refusals();verifier();verifier_interval();
         std::cout<<"firmware service checks: "<<checks<<'\n';
         return 0;
     } catch(const std::exception& error) {

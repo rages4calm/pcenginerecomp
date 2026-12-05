@@ -127,6 +127,9 @@ struct FirmwareComparison {
     FirmwareService service{};
     std::string result; // matched, mismatched, interrupted, unreturned, called_out
     std::string difference;
+    // "call": the replacement alone. "interval": the whole span from entry to
+    // return, interrupts, handlers and game hooks included (resumable services).
+    std::string scope="call";
     Cpu entry, real, replaced;
     std::vector<FirmwareAccess> real_accesses, replaced_accesses;
     std::uint64_t real_steps=0, sequence=0;
