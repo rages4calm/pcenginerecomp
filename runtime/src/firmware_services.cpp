@@ -2,6 +2,7 @@
 #include "pce/checkpoint.hpp"
 #include <algorithm>
 #include <cstdio>
+#include <limits>
 #include <sstream>
 
 namespace pce {
