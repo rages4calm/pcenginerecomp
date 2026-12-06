@@ -26,11 +26,11 @@
 - [Native coverage gaps](NATIVE_GAPS.md)
 - [Coverage interchange, deepeel PNGs and offline dark viewer](COVERAGE_ATLAS.md)
 - [Resumable checkpoint/input exploration](INPUT_EXPLORATION.md)
-- [Checkpoint/TAS replay, random cohorts and stagnation stopping](CHECKPOINT_REPLAY.md)
+- [Checkpoint replay, random cohorts and stagnation stopping](CHECKPOINT_REPLAY.md)
 - [Goal-directed beam search, batched branches and per-frame checks](BEAM_SEARCH.md)
 - [Native route qualification against the interpreter reference](ROUTE_QUALIFICATION.md)
 - [Process journal: how toolkit-launched hosts ended](PROCESS_JOURNAL.md)
-- [External TAS synchronization and first-divergence diagnostics](TAS_SYNCHRONIZATION.md)
+- [Reference-emulator comparison and first-divergence diagnostics](REFERENCE_COMPARISON.md)
 - [Compare native extensions](NATIVE_EXTENSIONS.md)
 
 Advanced analysis includes [ROM data](ROM_DATA.md), [register evaluation](REGISTER_EVAL.md),

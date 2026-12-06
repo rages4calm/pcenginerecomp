@@ -1,4 +1,4 @@
-# Checkpoint and TAS-input replay
+# Checkpoint input replay
 
 `scripts/dev_replay.py` explores around an ordinary recorded input route. It
 replays the baseline in one headless process, saves full own-package checkpoints
@@ -8,12 +8,12 @@ window, GPU capture, title-specific addresses or game-code patches.
 
 This complements the [explicit input explorer](INPUT_EXPLORATION.md). A recording
 is a route into states worth exploring, not proof of complete game coverage.
-The approach draws on r043v's checkpoint/TAS exploration ideas in
+The approach draws on r043v's checkpoint exploration ideas in
 [deepeel](https://github.com/r043v/deepeel) and
 [m0boy](https://github.com/r043v/m0boy). The implementation uses the toolkit's
 existing audited launches, checkpoints, ordinary inputs and lossless captures.
 
-## Import a button recording
+## Create a button recording
 
 The canonical `pce-input-recording-1` document contains a raw source binding,
 one through five input ports and run-length encoded frame/mask pulses. Button
@@ -21,34 +21,11 @@ masks use the existing [input contract](INPUT.md), including six-button masks.
 Python callers can use `make_recording(source_path, runs)` and
 `write_recording(recording, new_path)` from `pcerecomp.replay_inputs`.
 
-The initial BK2 adapter accepts bounded, input-only PC Engine two-button logs:
-
 ```sh
-python -m pcerecomp.replay_inputs import-bk2 .local/movie.bk2 --source .local/game.pce --output .local/recording.json
 python -m pcerecomp.replay_inputs validate .local/recording.json --source .local/game.pce
 ```
 
-Supply the actual BK2 ZIP, not a download wrapper containing another archive.
-The importer verifies the movie's ROM digest against the exact raw source,
-without trimming headers, patching bytes or trying alternate ROM variants. Some
-BizHawk versions put MD5 in the field named `SHA1`; the adapter retains the
-original field and records its explicit digest algorithm. CRC-only bindings
-are insufficient. Output writes are exclusive; existing recordings are preserved.
-
-The recording retains the complete original BK2, member hashes, header, LogKey
-and sync settings. Column order follows LogKey rather than guessed glyph names.
-Foreign savestates, branches, reset/power actions, unsupported controller layouts
-and six-button TurboNyma mode controls refuse explicitly. Nonblank BK2
-`LoopOffset` also refuses: zero is a real infinite-loop start in BizHawk,
-and converting it to a finite route would lose playback semantics. Generic authored
-recordings can still use six-button masks. No foreign emulator state or core
-configuration is installed. Input conversion alone does not establish TAS sync:
-core timing, initial state and effective controller settings still need a
-separate comparison.
-
-See [external TAS synchronization](TAS_SYNCHRONIZATION.md) before treating a
-movie's imported timeline as a working playthrough. In particular, the current
-Ninja Spirit stream executes but remains desynchronized from its original core.
+Output writes are exclusive; existing recordings are preserved.
 
 ### Export an explicitly timed input file
 
@@ -56,10 +33,10 @@ Consumers with a separately qualified constant frame period can export an input
 asset for the existing desktop/headless host:
 
 ```sh
-python -m pcerecomp.replay_inputs export-ticks .local/recording.json --source .local/game.pce --output .local/movie.pcei --frame-ticks 358995
+python -m pcerecomp.replay_inputs export-ticks .local/recording.json --source .local/game.pce --output .local/route.pcei --frame-ticks 358995
 ```
 
-The period above is an example, not a universal movie compatibility setting.
+The period above is an example, not a universal compatibility setting.
 The exporter writes explicit `PCE_INPUT 2`, binds source/recording hashes in
 comments, pads unused button slots with zero and releases the final held input.
 It checks integer overflow and the extended 65,536-event / 4 MiB limits. Bind the
@@ -96,11 +73,9 @@ with owned_session(launch['command'], out, 'seed') as client:
 ```
 
 The controller drives every input itself, so build the sweep package without an
-`[input_script]`. Because a historical `recorder_profile` other than `hardware`
-requires an input script, a sweep package uses the hardware profile. That is
-sufficient for coverage, which does not depend on the movie staying
-synchronized; the [movie stagnation](#movie-stagnation-is-a-report-not-a-cut)
-report says when the replayed movie stopped reaching new code.
+`[input_script]`. Coverage does not depend on the recording staying
+synchronized; the [recording stagnation](#recording-stagnation-is-a-report-not-a-cut)
+report says when the replayed recording stopped reaching new code.
 
 ```sh
 python scripts/dev_replay.py .local/replay --descriptor .local/consumer/project.toml --build .local/consumer-build --seed .local/checkpoints/seed.pcec --recording .local/recording.json --baseline-start-frame 0 --baseline-frames 3000 --seed-interval-frames 300 --trials-per-cohort 4 --chunk-frames 300 --min-frames 18000 --stagnation-frames 1800 --max-frames 36000 --min-wall-seconds 300 --max-wall-seconds 600
@@ -115,7 +90,7 @@ default four trials in each of three cohorts means twelve trials per seed:
 | `recorded_segments` | Deterministically selected consecutive recording segments |
 | `random_no_menu` | Random masks with Select and Run removed on every port |
 
-This is recorded-segment sampling, not a game-aware TAS editor. Random choices
+This is recorded-segment sampling, not a game-aware input editor. Random choices
 can die, pause, reset through a game's own menu or remain stuck. They never
 force PC, RAM, registers, RNG, interrupts or branch outcomes. The SHA256-counter
 generator binds each hold block to its seed, cohort and absolute input offset;
@@ -139,23 +114,21 @@ to bypass package limits. Long input sequences and slow hosts can hit a deadline
 before a complete chunk; interrupted work remains failed rather than accepted
 as a completed trial.
 
-### Movie stagnation is a report, not a cut
+### Recording stagnation is a report, not a cut
 
-The baseline replays the whole imported movie. When a long stretch of it
-executes no new code, the movie has probably stopped matching the game: a
-desynchronized TAS usually leaves the player stuck on a menu, a death loop or
+The baseline replays the whole recording. When a long stretch of it
+executes no new code, the recording has probably stopped matching the game: a
+desynchronized route usually leaves the player stuck on a menu, a death loop or
 a wall. The baseline result carries a `movie_stagnation` record with every
 stretch of at least `--movie-stagnation-frames` guest frames (default 36000,
 ten minutes at 60 fps) without a newly executed identity, the longest such
 stretch and `probably_desynced`. Stretch bounds are chunk boundaries, like the
 trial stagnation timer above.
 
-This follows deepeel's `--tas-stall` heuristic. It is evidence for a reader,
-not a stopping rule: the movie still runs to its declared end, its coverage is
+This follows deepeel's stall heuristic. It is evidence for a reader, not a
+stopping rule: the recording still runs to its declared end, its coverage is
 still counted, and branch seeds are still cut along it. Coverage does not need a
-synchronized movie; a desynchronized one simply contributes less. A flagged
-movie is a reason to check synchronization before using it to judge the game's
-behavior ([Synchronizing an external TAS](TAS_SYNCHRONIZATION.md)). A movie
+synchronized recording; a desynchronized one simply contributes less. A route
 that sits in one area by design can also trip the threshold, so the flag never
 proves desynchronization either.
 

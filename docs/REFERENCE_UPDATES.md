@@ -118,8 +118,8 @@ What came of it:
 - **CUE audio.** Geargrafx's CUE audio formats led to `FILE ... WAVE` support.
   FLAC is out of scope by owner decision; FLAC and other compressed FILE types are refused explicitly.
 - **First-divergence report.** deepeel's method for SNES replays led to
-  `pcerecomp.trace_divergence` and a PCEHawk Lua producer
-  ([TAS synchronization](TAS_SYNCHRONIZATION.md)).
+  `pcerecomp.trace_divergence` and a BizHawk Lua producer
+  ([reference comparison](REFERENCE_COMPARISON.md)).
 - **Wide sprite planes.** RondoRecomp's widescreen sprites led to the
   `sample_port_sprites` port helper ([port layers](PORT_RENDER_LAYERS.md)).
 - **CD timing evidence.** PCECD_seek's game requirements and its audio-delay

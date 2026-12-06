@@ -1,17 +1,13 @@
 """Authored button recordings; no retail movie, ROM or emulator state fixtures."""
-import base64
 import copy
 from dataclasses import FrozenInstanceError
 import hashlib
 import io
 import json
 from pathlib import Path
-import stat
 import tempfile
 import unittest
 from unittest.mock import patch
-import warnings
-import zipfile
 
 from pcerecomp import replay_inputs as replay
 
@@ -28,23 +24,6 @@ class ReplayInputTests(unittest.TestCase):
         self.recording = replay.make_recording(self.source, [
             dict(frames=2, masks=[1, 2]), dict(frames=3, masks=[8, 16]),
             dict(frames=1, masks=[8, 16]), dict(frames=1, masks=[0, 4])])
-
-    def bk2(self, *, header=None, log=None, extra=None, compression=zipfile.ZIP_DEFLATED):
-        fields = dict(MovieVersion='BizHawk v2.0.0', Platform='PCE',
-                      SHA1=hashlib.sha1(self.source.read_bytes()).hexdigest(), Core='PCEHawk')
-        fields.update(header or {})
-        log = log or ('[Input]\nLogKey:#Power|Reset|#P1 Up|P1 Down|P1 Left|P1 Right|'
-                      'P1 Select|P1 Run|P1 B2|P1 B1|\n|..|U...s..1|\n|..|...R.R2.|\n[/Input]\n')
-        members = {'Header.txt': ''.join(k+' '+v+'\n' for k,v in fields.items()).encode(),
-                   'Input Log.txt': log.encode(), 'SyncSettings.json': b'{"authored":true}',
-                   'BizState 1.0': b'1.0'}
-        members.update(extra or {})
-        stream = io.BytesIO()
-        with zipfile.ZipFile(stream, 'w', compression=compression) as archive:
-            for name, data in members.items():
-                archive.writestr(name, data)
-        path = self.root/'authored.bk2'; path.write_bytes(stream.getvalue())
-        return path
 
     def test_exact_source_hashes_and_canonical_rle(self):
         self.assertEqual(self.recording['source'], dict(
@@ -132,77 +111,6 @@ class ReplayInputTests(unittest.TestCase):
             with self.subTest(key=key,value=value),self.assertRaises(ValueError):
                 replay.generate_runs(self.recording,**(arguments|{key:value}))
 
-    def test_bk2_exact_original_header_and_positional_masks(self):
-        movie=self.bk2(); raw=movie.read_bytes();value=replay.import_bk2(movie,self.source)
-        self.assertEqual(value['runs'],[dict(frames=1,masks=[21]),dict(frames=1,masks=[42])])
-        self.assertEqual(base64.b64decode(value['origin']['original']['base64']),raw)
-        self.assertEqual(value['origin']['rom_binding']['algorithm'],'sha1')
-        self.assertEqual(value['origin']['sync_settings'],{'authored':True})
-        replay.write_recording(value,self.root/'movie.json')
-        self.assertEqual(replay.load_recording(self.root/'movie.json',self.source),value)
-
-    def test_bk2_legacy_md5_is_explicit_never_mislabeled_sha1(self):
-        md5=hashlib.md5(self.source.read_bytes()).hexdigest().upper()
-        value=replay.import_bk2(self.bk2(header={'SHA1':md5,'MovieVersion':'BizHawk v2.0 Tasproj v1.0'}),self.source)
-        self.assertEqual(value['origin']['header']['SHA1'],md5)
-        self.assertEqual(value['origin']['rom_binding'],dict(header_field='SHA1',algorithm='md5',digest=md5.lower(),normalization='none'))
-        for digest in ('00000000','0'*32,'f'*40):
-            with self.assertRaises(ValueError): replay.import_bk2(self.bk2(header={'SHA1':digest}),self.source)
-        self.source.write_bytes(b'\0'*512+bytes(range(256)))
-        with self.assertRaises(ValueError): replay.validate_recording(value,self.source)
-
-    def test_bk2_semantic_tampering_cannot_change_retained_movie(self):
-        value=replay.import_bk2(self.bk2(),self.source)
-        for mutate in (lambda x:x['runs'][0]['masks'].__setitem__(0,0),
-                       lambda x:x['origin']['header'].__setitem__('Core','invented'),
-                       lambda x:x['origin']['original'].__setitem__('sha256','0'*64),
-                       lambda x:x['origin']['rom_binding'].__setitem__('algorithm','md5')):
-            changed=copy.deepcopy(value);mutate(changed)
-            with self.assertRaises(ValueError):replay.validate_recording(changed)
-
-    def test_bk2_states_firmware_and_unsupported_header_profiles_refused(self):
-        for header in ({'StartsFromSavestate':'True'},{'StartsFromSaveRam':'1'},
-                       {'FirmwareSHA1':'f'*40},{'Platform':'GB'},{'MovieVersion':'unknown'},
-                       {'SHA256':'0'*64},{'SavestateBinaryBase64Blob':'AA=='}):
-            with self.subTest(header=header),self.assertRaises(ValueError):
-                replay.import_bk2(self.bk2(header=header),self.source)
-        for name in ('Core.bin','MovieSaveRam.bin','../Header.txt','subdir/unknown','Branches/Header0.json'):
-            with self.subTest(name=name),self.assertRaises(ValueError):
-                replay.import_bk2(self.bk2(extra={name:b'authored'}),self.source)
-
-    def test_bk2_mode_reset_duplicate_or_ambiguous_controller_refused(self):
-        base=self.bk2();original=zipfile.ZipFile(base).read('Input Log.txt').decode()
-        logs=[original.replace('|..|','|P.|',1),original.replace('P1 B1|','P1 III|'),
-              original.replace('P1 B1|','P1 B2|'),original.replace('P1 B1|','P2 B1|'),
-              original.replace('P1 B1|','P1 Mode: Set 6-button|'),
-              original.replace('[/Input]','Frame 1\n[/Input]'),
-              original.replace('U...s..1','U...s..'),original.replace('LogKey:#','LogKey:')]
-        for log in logs:
-            with self.subTest(log=log),self.assertRaises(ValueError):replay.import_bk2(self.bk2(log=log),self.source)
-
-    def test_bk2_empty_global_group_and_order_from_logkey(self):
-        log=('[Input]\nLogKey:##P1 B1|P1 B2|P1 Select|P1 Run|P1 Up|P1 Right|P1 Down|P1 Left|'
-             '#P2 B1|P2 B2|P2 Select|P2 Run|P2 Up|P2 Right|P2 Down|P2 Left|\n'
-             '||1......L|.2....D.|\n[/Input]\n')
-        value=replay.import_bk2(self.bk2(log=log),self.source)
-        self.assertEqual(value['runs'],[dict(frames=1,masks=[129,66])])
-
-    def test_bk2_duplicate_link_unsupported_compression_and_size_refused(self):
-        movie=self.bk2()
-        with warnings.catch_warnings():
-            warnings.simplefilter('ignore',UserWarning)
-            with zipfile.ZipFile(movie,'a') as z:z.writestr('Header.txt',b'duplicate')
-        with self.assertRaises(ValueError):replay.import_bk2(movie,self.source)
-        movie=self.bk2()
-        info=zipfile.ZipInfo('Comments.txt');info.create_system=3;info.external_attr=(stat.S_IFLNK|0o777)<<16
-        with zipfile.ZipFile(movie,'a') as z:z.writestr(info,b'target')
-        with self.assertRaises(ValueError):replay.import_bk2(movie,self.source)
-        with self.assertRaises(ValueError):replay.import_bk2(self.bk2(compression=zipfile.ZIP_BZIP2),self.source)
-        with patch.object(replay,'MAX_BK2_BYTES',8):
-            with self.assertRaises(ValueError):replay.import_bk2(self.bk2(),self.source)
-        with patch.object(replay,'MAX_RECORDING_BYTES',32):
-            with self.assertRaises(ValueError):replay.canonical_bytes(self.recording)
-
     def test_tick_export_exact_offsets_padding_and_final_release(self):
         value=replay.make_recording(self.source,[dict(frames=2,masks=[1,2]),dict(frames=1,masks=[8,16])])
         path=self.root/'movie.pcei';report=replay.write_tick_script(value,path,frame_ticks=100,start_ticks=7)
@@ -237,19 +145,8 @@ class ReplayInputTests(unittest.TestCase):
         self.assertTrue(result['source_verified']);self.assertNotIn('runs',result)
         self.assertEqual(result['recording_sha256'],hashlib.sha256(recording.read_bytes()).hexdigest())
 
-    def test_cli_import_validate_and_exclusive_error_without_raw_stdout(self):
-        movie=self.bk2();output=self.root/'cli-recording.json'
-        arguments=['import-bk2',str(movie),'--source',str(self.source),'--output',str(output)]
-        with patch('sys.stdout',new_callable=io.StringIO) as stdout:
-            self.assertEqual(replay.main(arguments),0)
-        summary=json.loads(stdout.getvalue())
-        self.assertTrue(summary['ok']);self.assertTrue(summary['source_verified'])
-        self.assertEqual(summary['frame_count'],2);self.assertEqual(summary['ports'],1)
-        self.assertNotIn('data',summary);self.assertNotIn('runs',summary);self.assertNotIn('original',summary)
-        original=output.read_bytes()
-        with patch('sys.stderr',new_callable=io.StringIO) as stderr:
-            self.assertEqual(replay.main(arguments),2)
-        self.assertFalse(json.loads(stderr.getvalue())['ok']);self.assertEqual(output.read_bytes(),original)
+    def test_cli_validate_without_raw_stdout(self):
+        output=self.root/'cli-recording.json';replay.write_recording(self.recording,output)
         with patch('sys.stdout',new_callable=io.StringIO) as stdout:
             self.assertEqual(replay.main(['validate',str(output),'--source',str(self.source)]),0)
         self.assertTrue(json.loads(stdout.getvalue())['source_verified'])

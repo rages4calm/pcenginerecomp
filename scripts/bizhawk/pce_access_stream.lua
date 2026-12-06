@@ -22,7 +22,7 @@
 -- * BizHawk 2.3.1 passes no address or value to memory callbacks, so only
 --   watched addresses can be recorded, and each value is a System Bus peek after
 --   the access: right for RAM, wrong for read-sensitive I/O registers.
--- Not verified against a real movie in this repository; see docs/TAS_SYNCHRONIZATION.md.
+-- Not verified against a real game window in this repository; see docs/REFERENCE_COMPARISON.md.
 
 local function blank(character)
   local code = string.byte(character)

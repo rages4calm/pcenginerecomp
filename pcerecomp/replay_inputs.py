@@ -1,21 +1,14 @@
 """Source-bound input recordings and reproducible input-only replay cohorts.
-
-BK2 conversion admits button timelines, never foreign states or core settings.
-The imported ZIP is retained exactly; replay synchronization is not inferred.
 """
 from bisect import bisect_right
 from copy import deepcopy
 from dataclasses import dataclass
-import base64
 import argparse
 import hashlib
-import io
 import json
 from pathlib import Path
 import re
-import stat
 import sys
-import zipfile
 
 from .capture import integer
 from .coverage_atlas import _BoundFile
@@ -24,19 +17,11 @@ FORMAT = 'pce-input-recording-1'
 MAX_FRAMES = 10_000_000
 MAX_RUNS = 1_000_000
 MAX_RECORDING_BYTES = 64 * 1024 * 1024
-MAX_BK2_BYTES = 16 * 1024 * 1024
-MAX_BK2_EXPANDED_BYTES = 32 * 1024 * 1024
 MAX_TICK_EVENTS = 65536
 MAX_TICK_SCRIPT_BYTES = 4 * 1024 * 1024
 COHORTS = ('random', 'recorded_segments', 'random_no_menu')
 GENERATOR = 'sha256-counter-input-v1'
 MENU_MASK = 0xC
-BK2_PROFILE = 'bizhawk-pce-two-button-input-only-v1'
-BIZHAWK_PIN = '70449050af581f42e4b8d289dc431f3ac19cc6bc'
-_ALLOWED_MEMBERS = {'Header.txt', 'Input Log.txt', 'SyncSettings.json',
-                    'Comments.txt', 'Subtitles.txt', 'BizState 1.0', 'BizVersion.txt'}
-_BUTTONS = {'B1': 1, 'I': 1, 'B2': 2, 'II': 2, 'Select': 4, 'Run': 8,
-            'Up': 16, 'Right': 32, 'Down': 64, 'Left': 128}
 
 
 def _require(ok, message):
@@ -146,7 +131,7 @@ def make_recording(source_path, runs, *, origin=None):
     source, pin = _source(source_path)
     ports, total, rows = _runs(runs, canonical=False)
     origin = dict(kind='scripted', metadata={}) if origin is None else deepcopy(origin)
-    _require(type(origin) is dict and origin.get('kind') == 'scripted', 'Use import_bk2 for original movie provenance')
+    _require(type(origin) is dict and origin.get('kind') == 'scripted', 'Recordings carry scripted origins only')
     value = dict(format=FORMAT, schema=1, source=source, ports=ports,
                  frame_count=total, runs=rows, origin=origin)
     value = validate_recording(value)
@@ -171,23 +156,6 @@ def validate_recording(value, source_path=None):
         _fields(origin, {'kind', 'metadata'}, 'scripted origin')
         _require(type(origin['metadata']) is dict and len(canonical_bytes(origin['metadata'])) <= 1024*1024,
                  'Scripted metadata exceeds bound')
-    elif origin.get('kind') == 'bk2':
-        _fields(origin, {'kind', 'profile', 'reference_pin', 'original', 'members',
-                         'header', 'rom_binding', 'log_key', 'sync_settings', 'scope'}, 'BK2 origin')
-        original = origin['original']
-        _fields(original, {'sha256', 'size_bytes', 'base64'}, 'original BK2')
-        integer(original['size_bytes'], MAX_BK2_BYTES, 'original BK2 bytes', 1)
-        _digest(original['sha256'])
-        _require(type(original['base64']) is str and len(original['base64']) <= (MAX_BK2_BYTES+2)//3*4,
-                 'Original BK2 base64 exceeds bound')
-        try:
-            raw = base64.b64decode(original['base64'], validate=True)
-        except ValueError as error:
-            raise ValueError('Invalid original BK2 base64') from error
-        _require(len(raw) == original['size_bytes'] and hashlib.sha256(raw).hexdigest() == original['sha256'],
-                 'Original BK2 digest/size mismatch')
-        expected_runs, expected_origin = _parse_bk2(raw, value['source'])
-        _require(rows == expected_runs and origin == expected_origin, 'BK2 recording differs from retained original')
     else:
         raise ValueError('Unsupported input recording origin')
     if source_path is not None:
@@ -216,8 +184,7 @@ def write_recording(value, path):
 def write_tick_script(recording, path, *, frame_ticks, start_ticks=0):
     """Export ordinary buttons using a caller-qualified constant frame period.
 
-    This does not infer variable raster timing, import states or establish TAS
-    synchronization. The consumer must bind the resulting file as an asset.
+    This does not infer variable raster timing or import states. The consumer must bind the resulting file as an asset.
     """
     value=validate_recording(recording)
     integer(frame_ticks,(1<<64)-1,'frame tick period',1)
@@ -351,15 +318,6 @@ def _generate_runs(timeline, *, cohort, seed, start_frame, frames, hold_frames):
     return result
 
 
-def _text(raw, label):
-    try:
-        value = raw.decode('utf-8-sig')
-    except UnicodeError as error:
-        raise ValueError('BK2 '+label+' requires UTF-8 text') from error
-    _require('\0' not in value, 'BK2 text contains NUL')
-    return value
-
-
 def _bounded_read(path, maximum):
     with Path(path).open('rb') as stream:
         raw = stream.read(maximum+1)
@@ -367,134 +325,9 @@ def _bounded_read(path, maximum):
     return raw
 
 
-def _parse_bk2(raw, source):
-    _require(type(raw) is bytes and 1 <= len(raw) <= MAX_BK2_BYTES, 'BK2 container exceeds bound')
-    members = {}
-    try:
-        with zipfile.ZipFile(io.BytesIO(raw)) as zipped:
-            infos = zipped.infolist()
-            _require(1 <= len(infos) <= 32, 'BK2 member count exceeds bound')
-            total = 0
-            for info in infos:
-                _require(info.filename in _ALLOWED_MEMBERS and info.filename not in members,
-                         'Unsupported, duplicate or state-bearing BK2 member')
-                _require(not info.is_dir() and not info.flag_bits & 1 and
-                         info.compress_type in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED),
-                         'Unsupported BK2 member encoding')
-                mode = info.external_attr >> 16
-                _require(not stat.S_ISLNK(mode) and (not stat.S_IFMT(mode) or stat.S_ISREG(mode)),
-                         'BK2 linked/non-file member refused')
-                total += info.file_size
-                _require(info.file_size <= MAX_BK2_BYTES and total <= MAX_BK2_EXPANDED_BYTES,
-                         'Expanded BK2 exceeds bound')
-                members[info.filename] = zipped.read(info)
-    except (zipfile.BadZipFile, RuntimeError, OSError, NotImplementedError) as error:
-        raise ValueError('Invalid BK2 container') from error
-    _require({'Header.txt', 'Input Log.txt'} <= set(members), 'BK2 header/input log missing')
-    header = {}
-    for line in _text(members['Header.txt'], 'header').splitlines():
-        if not line:
-            continue
-        key, separator, value = line.partition(' ')
-        _require(separator and re.fullmatch('[A-Za-z0-9_]+', key) and key not in header and len(line) <= 65536,
-                 'Invalid/duplicate BK2 header field')
-        header[key] = value
-    _require(header.get('Platform') == 'PCE' and header.get('MovieVersion') in
-             ('BizHawk v2.0', 'BizHawk v2.0.0', 'BizHawk v2.0 Tasproj v1.0', 'BizHawk v2.0 Tasproj v1.1'),
-             'BK2 adapter requires PCE BizHawk v2.0 movie headers')
-    # The pinned BK2 reader treats every nonblank LoopOffset, including 0, as looping.
-    _require(not header.get('LoopOffset', '').strip(), 'BK2 looping playback is unsupported')
-    for key in ('StartsFromSavestate', 'StartsFromSaveRam'):
-        _require(header.get(key, 'False') in ('False', 'false', '0'), 'Foreign state/save-RAM movie start refused')
-    _require(not header.get('SavestateBinaryBase64Blob') and not header.get('FirmwareSHA1'),
-             'Foreign state/firmware movie binding is unsupported')
-    digest = header.get('SHA1', '').lower()
-    # BizHawk HeaderKeys explicitly documents this legacy field as CRC32/MD5/SHA1.
-    # CRC32 is deliberately refused; neither hash normalization nor CRC-only binding is admitted.
-    algorithm = {32:'md5', 40:'sha1'}.get(len(digest))
-    _require(algorithm is not None, 'BK2 legacy SHA1 field requires exact MD5 or SHA1 digest')
-    _digest(digest, len(digest))
-    _require(digest == source[algorithm], 'BK2 ROM digest differs from exact raw source; normalization is not inferred')
-    rom_binding = dict(header_field='SHA1', algorithm=algorithm, digest=digest, normalization='none')
-    if header.get('SHA256'):
-        _require(header['SHA256'].lower() == source['sha256'], 'BK2 ROM SHA256 differs from source')
-    lines = _text(members['Input Log.txt'], 'input log').splitlines()
-    _require(len(lines) >= 4 and lines[0] == '[Input]' and lines[-1] == '[/Input]' and
-             lines[1].startswith('LogKey:'), 'Unsupported BK2 input-log structure')
-    log_key = lines[1][7:]
-    _require(log_key.startswith('#'), 'BK2 LogKey is required')
-    groups = log_key.split('#')[1:]
-    layout = []; port_numbers = []
-    for group_index, group in enumerate(groups):
-        fields = group.split('|')
-        _require(fields[-1] == '', 'BK2 LogKey group must have trailing delimiter')
-        names = fields[:-1]
-        _require(all(names) or not names, 'BK2 LogKey contains an empty control')
-        if all(name in ('Power', 'Reset') for name in names):
-            _require(group_index == 0 and len(names) == len(set(names)), 'Unexpected BK2 global controls')
-            layout.append((None, names, [])); continue
-        parsed = [re.fullmatch(r'P([1-5]) (.+)', name) for name in names]
-        _require(names and all(parsed), 'Unsupported BK2 controller layout')
-        ports = {int(match[1])-1 for match in parsed}
-        buttons = [match[2] for match in parsed]
-        _require(len(ports) == 1 and len(buttons) == 8 and all(button in _BUTTONS for button in buttons),
-                 'BK2 adapter supports standard two-button PCE pads only')
-        bits = [_BUTTONS[button] for button in buttons]
-        _require(set(bits) == {1,2,4,8,16,32,64,128}, 'Duplicate/missing BK2 button')
-        port = next(iter(ports)); port_numbers.append(port); layout.append((port, names, bits))
-    _require(port_numbers == list(range(len(port_numbers))) and 1 <= len(port_numbers) <= 5,
-             'BK2 ports must be contiguous and ordered from P1')
-    rows = []; frame_count = 0
-    for line in lines[2:-1]:
-        fields = line.split('|')
-        _require(len(fields) == len(layout)+2 and fields[0] == fields[-1] == '',
-                 'BK2 row extent differs from LogKey')
-        masks = [0]*len(port_numbers)
-        for text, (port, names, bits) in zip(fields[1:-1], layout):
-            _require(len(text) == len(names) and all(33 <= ord(c) <= 126 and c != '|' for c in text),
-                     'Unsupported BK2 input cell')
-            if port is None:
-                _require(set(text) <= {'.'}, 'BK2 reset/power action is unsupported')
-            else:
-                for character, bit in zip(text, bits):
-                    if character != '.':
-                        masks[port] |= bit
-        frame_count += 1
-        _require(frame_count <= MAX_FRAMES, 'BK2 frame count exceeds bound')
-        _append(rows, 1, masks)
-    _require(frame_count > 0, 'BK2 input log has no frames')
-    sync = None
-    if 'SyncSettings.json' in members:
-        sync = _json(_text(members['SyncSettings.json'], 'sync settings'))
-    origin = dict(kind='bk2', profile=BK2_PROFILE, reference_pin=BIZHAWK_PIN,
-        original=dict(sha256=hashlib.sha256(raw).hexdigest(), size_bytes=len(raw),
-                      base64=base64.b64encode(raw).decode('ascii')),
-        members=[dict(name=name, sha256=hashlib.sha256(data).hexdigest(), size_bytes=len(data))
-                 for name,data in sorted(members.items())], header=header, rom_binding=rom_binding,
-        log_key=log_key, sync_settings=sync,
-        scope='Input-only conversion. Original core/settings retained as metadata, not admitted; no emulator state import or synchronization/coverage qualification.')
-    return rows, origin
-
-
-def import_bk2(movie_path, source_path):
-    source, source_pin = _source(source_path)
-    movie_pin = _BoundFile(movie_path, MAX_BK2_BYTES)
-    raw = _bounded_read(movie_path, MAX_BK2_BYTES)
-    rows, origin = _parse_bk2(raw, source)
-    ports, frames, _ = _runs(rows, canonical=True)
-    value = dict(format=FORMAT, schema=1, source=source, ports=ports,
-                 frame_count=frames, runs=rows, origin=origin)
-    value = validate_recording(value)
-    source_pin.revalidate(); movie_pin.revalidate()
-    return value
-
-
 def main(argv=None):
     parser=argparse.ArgumentParser(description='Source-bound input-only replay recordings; no foreign states.')
     commands=parser.add_subparsers(dest='command',required=True)
-    imported=commands.add_parser('import-bk2',help='Convert supported PCE two-button BK2 buttons, retaining exact original.')
-    imported.add_argument('movie');imported.add_argument('--source',required=True)
-    imported.add_argument('--output',required=True)
     checked=commands.add_parser('validate',help='Validate a canonical recording and optional exact raw source binding.')
     checked.add_argument('recording');checked.add_argument('--source')
     ticks=commands.add_parser('export-ticks',help='Export PCE_INPUT 2 with an explicitly qualified constant frame period.')
@@ -502,10 +335,7 @@ def main(argv=None):
     ticks.add_argument('--frame-ticks',required=True,type=int);ticks.add_argument('--start-ticks',type=int,default=0)
     args=parser.parse_args(argv)
     try:
-        if args.command=='import-bk2':
-            value=import_bk2(args.movie,args.source)
-            write_recording(value,args.output)
-        elif args.command=='export-ticks':
+        if args.command=='export-ticks':
             value=load_recording(args.recording,args.source)
             report=write_tick_script(value,args.output,frame_ticks=args.frame_ticks,start_ticks=args.start_ticks)
             print(json.dumps(dict(ok=True,source_verified=args.source is not None,**report),sort_keys=True))
@@ -517,8 +347,6 @@ def main(argv=None):
                      recording_sha256=hashlib.sha256(canonical_bytes(value)).hexdigest(),
                      origin=value['origin']['kind'],source_verified=args.source is not None,
                      scope='Input-only timeline; no emulator-state import or synchronization/coverage qualification.')
-        if value['origin']['kind']=='bk2':
-            summary['original_bk2_sha256']=value['origin']['original']['sha256']
         print(json.dumps(summary,sort_keys=True))
         return 0
     except (ValueError,OSError) as error:

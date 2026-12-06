@@ -1,4 +1,4 @@
-"""Authored callback models test replay policy, not guest execution or TAS sync."""
+"""Authored callback models test replay policy, not guest execution or sync."""
 import copy
 import json
 from pathlib import Path

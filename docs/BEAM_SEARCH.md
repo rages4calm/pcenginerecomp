@@ -7,7 +7,7 @@ lexicographic score. Equal scores keep original parent/action order. Distinct
 machine states remain distinct even if room, position or score agrees.
 
 This is developer discovery. A selected input plan is not a native port,
-a synchronized foreign TAS, machine equivalence, or whole-game coverage. Replay
+machine equivalence, or whole-game coverage. Replay
 that plan normally and qualify independent native/reference/repeat runs with the
 checkpoint tools before making those claims. Source novelty is not goal progress.
 
@@ -126,7 +126,7 @@ overhead is measured and reported as a reached wall bound when necessary.
 The pure authored fake-backend tests cover recursive pruning, stable ties,
 lexicographic ranking, distinct equal-score states, constraint priority, transient
 violations, missing frame samples, caps, source mismatch, and resource cleanup.
-They are controller evidence, not retail-game, hardware, or external-TAS proof.
+They are controller evidence, not retail-game or hardware proof.
 
 ## Paused TCP host
 
@@ -135,15 +135,11 @@ checkpoint directory, and network pause. Active capture, WAV output and title
 adapters are excluded from the clone contract. Do not attach to another
 controller's guest. The CLI does not launch, quit, play, or change a host.
 
-A session may bind an input script and the `pcehawk-2.3.1` recorder profile:
-play a TAS to a frame, pause, and branch from there. The script drives only the
-live host loop; candidates run on CORE clones with their own inputs, and the
-live CORE/HOST are byte-checked before and after, so the paused route continues
-exactly as it would have without branching. Clones are decoded with the live
-bus configuration, so they run under the same recorder profile. In that profile
-every candidate run must keep P1 within the standard two-button pad (mask 0..255)
-and P2..P5 unplugged (zero); a batch that breaks this is refused before any
-candidate runs.
+A session may bind an input script: play a recorded route to a frame, pause,
+and branch from there. The script drives only the live host loop; candidates
+run on CORE clones with their own inputs, and the live CORE/HOST are
+byte-checked before and after, so the paused route continues exactly as it would
+have without branching. Clones are decoded with the live bus configuration.
 
 ```text
 python scripts/dev_beam.py --port 55001 --policy consumer-policy.json --output new-search.json
@@ -168,7 +164,7 @@ For a reviewed consumer, `project.prepare_launch(..., dev_port=0,
 start_paused=True, checkpoint_dir=private_directory, reference_enabled=True,
 dev_branches=True)` returns the opt-in argv. Use a headless build; desktop,
 title adapters, capture/bus observers, WAV and BRAM export are refused; a bound
-input script and the recorder profile are allowed.
+input script is allowed.
 
 ## Ranking by new code
 

@@ -257,7 +257,6 @@ int main(int argc, char** argv) {
         const char* dev_memory_write=nullptr;
         const char* dev_reference=nullptr;
         const char* dev_branches=nullptr;
-        const char* recorder_profile=nullptr;
         const char* firmware_services_arg=nullptr;
         const char* firmware_verify_path=nullptr;
         const char* wall_seconds=nullptr;
@@ -406,7 +405,6 @@ int main(int argc, char** argv) {
             else if(name=="--dev-memory-write" && !dev_memory_write) dev_memory_write=argv[option+1];
             else if(name=="--dev-reference" && !dev_reference) dev_reference=argv[option+1];
             else if(name=="--dev-branches" && !dev_branches) dev_branches=argv[option+1];
-            else if(name=="--recorder-profile" && !recorder_profile) recorder_profile=argv[option+1];
             else if(name=="--firmware-services" && !firmware_services_arg) firmware_services_arg=argv[option+1];
             else if(name=="--firmware-verify" && !firmware_verify_path) firmware_verify_path=argv[option+1];
             else if(name=="--code-capture" && !code_capture_path) code_capture_path=argv[option+1];
@@ -677,12 +675,6 @@ int main(int argc, char** argv) {
 #ifdef PCE_DESKTOP
         if(branches_enabled)throw pce::Fault("branch evaluation is headless-only");
 #endif
-        if(recorder_profile&&std::string(recorder_profile)!="hardware"&&std::string(recorder_profile)!="pcehawk-2.3.1")
-            throw pce::Fault("--recorder-profile requires hardware or pcehawk-2.3.1");
-        const bool legacy_recorder=recorder_profile&&std::string(recorder_profile)=="pcehawk-2.3.1";
-#ifndef PCE_RECORDER_PROFILE_MODULE_V1
-        if(legacy_recorder)throw pce::Fault("PCEHawk recorder profile requires a regenerated recorder-capable native module");
-#endif
         if(reference_enabled && (!dev_port || !dev_start_paused || std::string(dev_start_paused)!="on" || output_mode!="continuous" || bram_out_path))
             throw pce::Fault("--dev-reference on requires continuous paused TCP startup and excludes BRAM export");
         if(checkpoint_directory || checkpoint_context || checkpoint_load || checkpoint_continuation || checkpoint_continuation_sha || checkpoint_inspect) {
@@ -831,9 +823,6 @@ int main(int argc, char** argv) {
         if(region!="usa" && region!="japan") throw pce::Fault("--joypad-region requires usa or japan");
         const std::string tap=pad_tap ? pad_tap:"off";
         if(tap!="off" && tap!="on") throw pce::Fault("--multitap requires off or on");
-        if(legacy_recorder&&(!hucard_boot||!input_path||output_mode!="continuous"||
-           !vdc_access||std::string(vdc_access)!="immediate"||buttons!=2||tap!="on"))
-            throw pce::Fault("PCEHawk recorder profile requires HuCard reset, input script, continuous video, immediate VDC, two-button pads and multitap on");
         std::array<unsigned,5> pressed{};
         if(pad_buttons) {
             const std::string values=pad_buttons;
@@ -846,16 +835,6 @@ int main(int argc, char** argv) {
             }
         }
         const auto initial_pressed=pressed;
-        if(legacy_recorder) {
-            if(pressed[0]>255)throw pce::Fault("PCEHawk recorder profile requires standard two-button P1 masks");
-            for(unsigned slot=1;slot<5;++slot)if(pressed[slot])
-                throw pce::Fault("PCEHawk recorder profile requires unplugged P2 through P5");
-            for(const auto& event:input_events) {
-                if(event.buttons[0]>255)throw pce::Fault("PCEHawk recorder script contains nonstandard P1 input");
-                for(unsigned slot=1;slot<5;++slot)if(event.buttons[slot])
-                    throw pce::Fault("PCEHawk recorder script requires unplugged P2 through P5");
-            }
-        }
         const auto load=reset_boot ? 0:number(argv[2]), pc=reset_boot ? 0:number(argv[3]);
         const auto max_steps=number(argv[reset_boot ? 4:5]), tick_allowance=number(argv[reset_boot ? 5:6]);
         auto deadline=tick_allowance;
@@ -996,7 +975,6 @@ int main(int argc, char** argv) {
                 throw pce::Fault("card data is not the one this boot state's BIOS gives");
             if(boot.header.disc_sha256!=(disc_path ? pce::image_sha256(disc_path):std::string()))
                 throw pce::Fault("disc is not the one this boot state booted");
-            bus.set_recorder_profile(pce::RecorderProfile::hardware);  // Before the restored clocks run.
             // Audio output is configuration the restore validates against the
             // captured machine, and it must be enabled before guest clocks run (#140).
             if(audio_enabled)bus.enable_audio_output(profile,output_rate,timing);
@@ -1073,7 +1051,6 @@ int main(int argc, char** argv) {
                 <<",\"rom_bytes\":"<<hucard_rom_bytes
                 <<",\"ram_bytes\":"<<(hucard_profile==pce::HuCardProfile::populous ? 32768:0)<<'}';
         };
-        if(!card_boot)bus.set_recorder_profile(legacy_recorder?pce::RecorderProfile::pcehawk_2_3_1:pce::RecorderProfile::hardware);
         pce::FirmwareServices firmware;
         // #202: open firmware suspensions in and out of checkpoint host state.
         const auto saved_suspensions=[&] {
@@ -1108,8 +1085,8 @@ int main(int argc, char** argv) {
             if(!firmware.any())throw pce::Fault("--firmware-services requires at least one service");
             if(system_card_boot ? system_card!=pce::SystemCardProfile::super:(!(bios_path || card_data_path) || hucard_boot))
                 throw pce::Fault("firmware services model the Super System Card: use its reset boot or a payload sandbox with --bios");
-            if(legacy_recorder || bus_trace_path || disc_origin_enabled || branches_enabled)
-                throw pce::Fault("firmware services exclude historical recorder profiles, bus traces, disc-origin discovery and branch evaluation");
+            if(bus_trace_path || disc_origin_enabled || branches_enabled)
+                throw pce::Fault("firmware services exclude bus traces, disc-origin discovery and branch evaluation");
             // Title adapters (#150): events in guest code only, which project
             // admission checks against the manifest; never under verification.
             if(title_adapter_enabled && firmware_verify_path)
@@ -1138,7 +1115,6 @@ int main(int argc, char** argv) {
                 <<",\"delay\":"<<bus.vdc.vram_transfer_delay
                 <<",\"phase\":"<<bus.vdc.vram_cpu_cycles
                 <<",\"wait_ticks\":"<<s.vdc_wait_ticks<<'}';
-            if(legacy_recorder)json<<",\"recorder_profile\":{\"profile\":\"pcehawk-2.3.1\",\"scope\":\"historical-pcehawk-replay-subset\",\"knobs\":{\"block_wait_cycles\":1,\"sprite_status\":false,\"vblank_status_master\":237,\"vblank_irq_master\":243,\"irq_poll\":\"retire-boundary\",\"joypad\":\"live-p1-standard2\"}}";
         };
         const auto write_arcade_status=[&](std::ostream& json) {
             const auto& card=*bus.arcade_card;
@@ -1193,7 +1169,6 @@ int main(int argc, char** argv) {
             // Disabled recipes retain their exact old identity. An enabled
             // baseline and either fork share this immutable capability.
             if(reference_enabled)identity.string("pce-reference-capability-v1");
-            if(legacy_recorder)identity.string("pce-recorder-profile-pcehawk-2.3.1-v3");
             if(title_adapter.compiled())identity.string(title_adapter.binding_digest());
             // Cheat checkpoints bind their cheat set: a run without it refuses them.
             if(!cheats.empty())identity.string(cheats.identity());
@@ -1230,7 +1205,7 @@ int main(int argc, char** argv) {
             quick_root=std::filesystem::canonical(utf8_path(quick_state_dir));
             if(!std::filesystem::is_directory(quick_root))throw pce::Fault("--quick-state-dir requires an existing directory");
             if(input_path || code_capture_path || bus_trace_path || firmware_verify_path || reference_enabled ||
-               boot_state_out || disc_origin_enabled || legacy_recorder || checkpoint_report || checkpoint_bram_export)
+               boot_state_out || disc_origin_enabled || checkpoint_report || checkpoint_bram_export)
                 throw pce::Fault("quick state is a player feature: it excludes input scripts, captures, traces, verification and diagnostics");
             quick_identity=compute_checkpoint_identity("pce-quick-state-v1",false);
         }
@@ -1272,9 +1247,6 @@ int main(int argc, char** argv) {
                 const auto expected=state.input_applied ? input_events[state.input_applied-1].buttons[slot]:initial_pressed[slot];
                 if(state.scripted[slot]!=expected || (joypad_enabled && masks[slot]!=(state.scripted[slot]|state.remote[slot])))
                     throw pce::Fault("checkpoint controller state disagrees with bound host input cursor");
-                if(legacy_recorder && ((slot && (state.scripted[slot] || state.remote[slot] || masks[slot])) ||
-                   (!slot && (state.scripted[slot]>255 || state.remote[slot]>255 || masks[slot]>255))))
-                    throw pce::Fault("checkpoint controller state violates PCEHawk standard P1/unplugged-deck profile");
             }
             if(state.input_applied && input_events[state.input_applied-1].ticks>cpu.ticks)
                 throw pce::Fault("checkpoint applied input cursor precedes its guest time");
@@ -1645,11 +1617,6 @@ int main(int argc, char** argv) {
                 ;
         };
         const auto apply_buttons=[&] {
-            if(legacy_recorder) {
-                if(effective_buttons(0)>255)throw pce::Fault("PCEHawk recorder input requires standard P1");
-                for(unsigned slot=1;slot<5;++slot)if(effective_buttons(slot))
-                    throw pce::Fault("PCEHawk recorder input requires unplugged P2 through P5");
-            }
             for(unsigned slot=0;slot<5;++slot) bus.joypad.set_pressed(slot,effective_buttons(slot));
         };
         // The script event in force at a tick, derived from the tick alone, so a
@@ -1976,14 +1943,7 @@ int main(int argc, char** argv) {
             verify_checkpoint_inputs();const auto found=branch_pool.cores.find(handle);
             if(found==branch_pool.cores.end())throw pce::Fault("unknown or expired branch handle");
             const auto request=pce::decode_branch_request(payload);
-            // Candidates run on CORE clones decoded with this bus's configuration,
-            // so a recorder-profile session branches under the same profile. Its
-            // standard-P1 / unplugged-P2..P5 input rule applies to every run.
-            if(legacy_recorder)for(const auto& candidate:request.candidates)for(const auto& run:candidate.runs) {
-                if(run.buttons[0]>255)throw pce::Fault("PCEHawk recorder branches require standard P1 inputs");
-                for(unsigned slot=1;slot<5;++slot)if(run.buttons[slot])
-                    throw pce::Fault("PCEHawk recorder branches require unplugged P2 through P5");
-            }
+            // Candidates run on CORE clones decoded with this bus's configuration.
             if(request.policy==pce::ExecutionPolicy::interpreter_only&&!reference_enabled)
                 throw pce::Fault("interpreted branches require --dev-reference on");
             if(request.policy==pce::ExecutionPolicy::hybrid&&tier!="hybrid")
@@ -2341,11 +2301,6 @@ int main(int argc, char** argv) {
                 };
                 snapshot.frame_ticks=bus.vdc.video.completed_ticks();
                 snapshot.apply_input=apply_buttons;
-                if(legacy_recorder)snapshot.validate_input=[](const std::array<std::uint16_t,5>& masks) {
-                    if(masks[0]>255)throw pce::Fault("PCEHawk recorder remote input requires standard P1");
-                    for(unsigned slot=1;slot<5;++slot)if(masks[slot])
-                        throw pce::Fault("PCEHawk recorder remote input requires unplugged P2 through P5");
-                };
                 snapshot.reference_selected=reference_selected;
                 snapshot.location=[&] {return pce::DevLocation{s.pc,s.mpr,s.native_steps,s.interpreter_steps};};
                 if(reference_enabled && memory_write_enabled)snapshot.write_cpu=[&](const std::vector<std::uint8_t>& data,const std::vector<std::uint8_t>& expected) {

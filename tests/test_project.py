@@ -13,15 +13,10 @@ from pcerecomp import project
 
 
 class ConsumerProjectTests(unittest.TestCase):
-    def test_recorder_module_capability_is_typed_and_exact(self):
-        from pcerecomp.emitter import _recorder_profile_contract
+    def test_removed_recorder_module_contract_is_refused(self):
         baseline=json.loads((self.root/'module.json').read_bytes())
-        valid=_recorder_profile_contract()
-        self.set_manifest(baseline|{'recorder_profile':valid});self.verify()
-        for key,value in (('schema',True),('schema',1.0),('profile','other'),
-                          ('protocol','interpret-per-op'),('extra',1)):
-            self.set_manifest(baseline|{'recorder_profile':valid|{key:value}})
-            with self.subTest(key=key,value=value),self.assertRaises(ValueError):self.verify()
+        self.set_manifest(baseline|{'recorder_profile':dict(schema=1,profile='pcehawk-2.3.1',protocol='direct-recorder-block-v1')})
+        with self.assertRaisesRegex(ValueError,'removed PCEHawk recorder profile'):self.verify()
 
     def test_branch_launch_is_explicit_and_does_not_change_checkpoint_recipe(self):
         checked = self.verify()
@@ -43,24 +38,10 @@ class ConsumerProjectTests(unittest.TestCase):
                                            '--dev-branches']),0)
             self.assertIs(launched.call_args.kwargs['dev_branches'],True)
 
-    def test_historical_recorder_profile_is_explicit_and_reported(self):
-        checked = self.verify()
-        self.assertIsNone(project._recorder_profile_provenance(checked, {}))
-        unexpected = {'recorder_profile': {'profile': 'pcehawk-2.3.1', 'scope': 'historical-pcehawk-replay-subset',
-            'knobs': {'block_wait_cycles': 1, 'sprite_status': False, 'vblank_status_master': 237,
-                      'vblank_irq_master': 243, 'irq_poll': 'retire-boundary', 'joypad': 'live-p1-standard2'}}}
-        self.assertFalse(project._recorder_profile_provenance(checked, unexpected)['valid'])
-        checked['config']['runtime']['recorder_profile'] = 'pcehawk-2.3.1'
-        self.assertTrue(project._recorder_profile_provenance(checked, unexpected)['valid'])
-        self.assertFalse(project._recorder_profile_provenance(checked, {})['valid'])
-        altered = copy.deepcopy(unexpected);altered['recorder_profile']['scope'] = 'hardware-accurate'
-        self.assertFalse(project._recorder_profile_provenance(checked, altered)['valid'])
-        for name,value in (('block_wait_cycles',True),('sprite_status',0),('vblank_irq_master',243.0)):
-            altered=copy.deepcopy(unexpected);altered['recorder_profile']['knobs'][name]=value
-            self.assertFalse(project._recorder_profile_provenance(checked,altered)['valid'])
-        for value in ('pcehawk-2.3.1', 'other', True):
+    def test_removed_recorder_profile_recipe_key_is_refused(self):
+        for value in ('pcehawk-2.3.1', 'hardware'):
             self.descriptor.write_text(self.text.replace('[runtime]', '[runtime]\nrecorder_profile = '+json.dumps(value)))
-            with self.assertRaises(ValueError):self.verify()
+            with self.subTest(value=value), self.assertRaises(ValueError):self.verify()
 
     def test_bus_trace_requires_regenerated_module_and_binds_producer(self):
         checked = self.verify()

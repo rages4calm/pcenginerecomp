@@ -27,8 +27,6 @@ enum class Exit { executed, miss, unsupported, budget };
 enum class ExecutionPolicy { native_only, hybrid, interpreter_only };
 enum class BankKind { unmapped, ram, rom, io, bram };
 enum class SystemCardProfile { none, standard, super };
-// Immutable recorder compatibility, never a claim about console hardware.
-enum class RecorderProfile { hardware, pcehawk_2_3_1 };
 
 struct Fault : std::runtime_error { using std::runtime_error::runtime_error; };
 
@@ -199,12 +197,6 @@ struct RasterTiming {
 // Single VDC. Untimed functional accesses settle immediately. The timed profile
 // queues CPU VRAM requests and arbitrates them on guest master-clock slots.
 struct Vdc {
-    RecorderProfile recorder_profile=RecorderProfile::hardware;
-    // PCEHawk snapshots this value at FrameAdvance, before executing the field.
-    std::uint32_t recorder_display_start=286;
-    // PCEHawk's DmaRequested: a VRAM-VRAM DMA waits for the end of the next line
-    // outside active display, then completes at once (recorder profile only).
-    std::uint32_t recorder_dma_requested=0;
     bool enabled=false, irq1=false;
     std::uint8_t selected=0, status=0;
     std::array<std::uint16_t,20> reg{};
@@ -240,7 +232,6 @@ struct Vdc {
     std::uint16_t dma_source=0, dma_dest=0;
     std::uint64_t dma_words=0, satb_words=0;
     void dma_tick();
-    void recorder_dma_line(unsigned line);
     void vblank_dma();
     unsigned increment() const { constexpr unsigned steps[]={1,32,64,128}; return steps[(reg[5]>>11)&3]; }
     void prefetch();
@@ -281,7 +272,6 @@ private:
 // Deterministic Gear-reference controller protocol; host snapshots are active
 // high, returned button nibbles active low. No host keyboard/turbo/accessories.
 struct Joypad {
-    RecorderProfile recorder_profile=RecorderProfile::hardware;
     struct Pad { unsigned buttons=2; std::uint16_t pressed=0; };
     bool enabled=false, japanese=true, cd=false, multitap=false;
     bool sel=true, clr=true, extra=false;
@@ -327,13 +317,8 @@ struct Bus {
     ServiceBoundary* service_boundary=nullptr;
     // Selected by the source-bound host recipe. Checkpoint decoding inherits
     // this configuration instead of permitting guest state to select it.
-    RecorderProfile recorder_profile=RecorderProfile::hardware;
     // Operation-local poll inputs. A retired checkpoint never serializes an
     // unfinished instruction; begin_instruction replaces these before use.
-    bool recorder_instruction_active=false, recorder_pre_i=true;
-    std::uint8_t recorder_pre_irq_mask=0;
-    void set_recorder_profile(RecorderProfile);
-    void validate_recorder_block(const Cpu&,std::uint8_t opcode) const;
     // Explicit analysis sandbox, not a completed PC Engine memory/device model.
     std::array<BankKind,256> kind{};
     std::array<std::uint64_t,256> generation{};

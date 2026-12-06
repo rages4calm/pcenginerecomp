@@ -32,7 +32,7 @@ finished-port quality still depend on the game and the work done in its port.
 | **Presentation** | Square pixels, integer/fractional scaling, fullscreen, configurable shaders with contrast/gamma/colour-temperature controls, optional display palettes, display-paced presents, an in-game settings menu, and reusable widescreen/ultrawide renderer and sprite helpers. |
 | **Controls** | Five-player keyboard/gamepad profiles, remapping, configurable deadzones, and hotkeys for quick save/load, screenshots, fast-forward, the menu and playtest marks. |
 | **Gameplay extensions** | Optional consumer-owned C++ adapters, structured initial settings, source-qualified events, transactional edits and checkpoint-bound state. |
-| **Development tools** | TCP input, screenshots and frame stepping, checkpoint/TAS replay, goal-directed beam search, batched isolated input branches, per-frame checks, request profiling, exact-build checkpoints, interpreter reference runs, bus traces, first-divergence reports against a reference emulator, and [playtest mode](#playtest-your-port). |
+| **Development tools** | TCP input, screenshots and frame stepping, checkpoint replay, goal-directed beam search, batched isolated input branches, per-frame checks, request profiling, exact-build checkpoints, interpreter reference runs, bus traces, first-divergence reports against a reference emulator, and [playtest mode](#playtest-your-port). |
 
 The compiler emits translated operations. The shared runtime supplies console
 video, audio, CD and timing services. Native-only execution stops at uncovered
@@ -110,25 +110,10 @@ The [input-driven RAM example](examples/input-branches/README.md) follows two
 levels of real button choices, discovers guest-written code variants, builds
 them natively and compares every fork against its own interpreter reference.
 
-[Checkpoint/TAS-input sweeps](docs/CHECKPOINT_REPLAY.md) replay a recorded route,
+[Checkpoint input sweeps](docs/CHECKPOINT_REPLAY.md) replay a recorded route,
 save periodic full-machine cuts and explore each with reproducible random or
 recorded-segment inputs. Trials extend while finding new executed code and stop
-on declared stagnation or hard limits. Input-only BK2 import verifies the raw ROM
-digest and retains provenance; it does not import foreign savestates or certify
-TAS synchronization. All sweeps run in isolated headless hosts. See
-[external TAS synchronization](docs/TAS_SYNCHRONIZATION.md) for recorder settings,
-independent state comparison and the current replay limitations.
-
-An opt-in `pcehawk-2.3.1` recorder profile reproduces the timing of the
-emulator a published movie was recorded on. With it, the complete
-[Ninja Spirit TAS](https://tasvideos.org/6450S) (31,776 movie frames plus 600 neutral
-frames) plays to its ending entirely as generated native code: 711,728,215 native
-instructions, zero interpreted, zero guard misses, with the ending image matching
-the original recording emulator. This is gameplay and ending synchronization, not
-whole-state parity with that emulator; the measured limits are in
-[TAS synchronization](docs/TAS_SYNCHRONIZATION.md). `python -m pcerecomp.tas_setup
-profile` reads an imported movie and names these settings, or refuses a recorder
-the toolkit does not model; `apply` writes them into a new recipe.
+on declared stagnation or hard limits. All sweeps run in isolated headless hosts.
 
 [Gameplay adapters](docs/TITLE_ADAPTERS.md) let ports add their own optional
 settings through the existing host and launcher. The
@@ -371,7 +356,7 @@ have helped this project. [Source credits and licensing](THIRD_PARTY.md)
 record the applicable attribution and reuse terms.
 
 Special thanks to [r043v (mk)](https://github.com/r043v) for sharing his
-deepeel/m0boy coverage ideas and checkpoint/TAS replay exploration method.
+deepeel/m0boy coverage ideas and checkpoint replay exploration method.
 
 ## Community and contact
 
