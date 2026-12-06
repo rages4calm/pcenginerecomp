@@ -128,7 +128,17 @@ _DECLARED_EMITTER_SOURCES = _DECLARED_EMITTER_SOURCES | {_LIVE_BIT_TEST_EMITTER_
 _SOURCE_SET_EMITTER_SOURCES = _SOURCE_SET_EMITTER_SOURCES | {_LIVE_BIT_TEST_EMITTER_SHA}
 _OVERLAY_EMITTER_SOURCES = _OVERLAY_EMITTER_SOURCES | {_LIVE_BIT_TEST_EMITTER_SHA}
 _CD_LOADS_EMITTER_SOURCES = _CD_LOADS_EMITTER_SOURCES | {_LIVE_BIT_TEST_EMITTER_SHA}
+# TAS removal: block-transfer bodies lose the PCEHawk recorder branch and the
+# manifest its recorder_profile declaration. Hardware bodies and selection are
+# unchanged.
+_NO_RECORDER_EMITTER_SHA = 'c81d1a87faea2f9efff38a8a8b783d19f417870acb1325eb3fe171e219d92a6c'
+_EMITTER_SOURCES[_NO_RECORDER_EMITTER_SHA] = 'observed-abi29-separated-fetch-v1'
+_DECLARED_EMITTER_SOURCES = _DECLARED_EMITTER_SOURCES | {_NO_RECORDER_EMITTER_SHA}
+_SOURCE_SET_EMITTER_SOURCES = _SOURCE_SET_EMITTER_SOURCES | {_NO_RECORDER_EMITTER_SHA}
+_OVERLAY_EMITTER_SOURCES = _OVERLAY_EMITTER_SOURCES | {_NO_RECORDER_EMITTER_SHA}
+_CD_LOADS_EMITTER_SOURCES = _CD_LOADS_EMITTER_SOURCES | {_NO_RECORDER_EMITTER_SHA}
 _BUS_TRACE_CONTRACT = dict(schema=1, profile='software-access-callback-v1', code_fetch='separate-v1')
+# Historical manifests (emitted before TAS removal) may still declare this.
 _RECORDER_PROFILE_CONTRACT = dict(schema=1, profile='pcehawk-2.3.1', protocol='direct-recorder-block-v1')
 _NATIVE_SHA = '6951ccf25b9c079dad86a31f937af81afadae0e28add5e7635da58ca9934e6fd'
 _GUARDS = ['full_mpr_snapshot', 'exact_source_bytes_per_instruction', 'instruction_deadline']

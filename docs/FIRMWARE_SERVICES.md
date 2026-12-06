@@ -24,7 +24,7 @@ services = ["ex_dspon", "ma_mul8u"]
 The section requires the hashed Super System Card: either its reset boot, or a
 payload sandbox with `[bios]`, which maps the card's ROM banks `$00-$1F` (enough
 for the milestone-1 routines, which use no Super System Card RAM). It also
-requires the hardware recorder profile and excludes title adapters. Preparation recipes accept the
+excludes title adapters. Preparation recipes accept the
 same section and copy it into the consumer. The declared section is part of the
 checkpoint context, so a checkpoint made with services is not silently resumed
 without them.

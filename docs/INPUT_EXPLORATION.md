@@ -1,6 +1,6 @@
 # Bounded input-only exploration
 
-For periodic checkpoint banks, recorded TAS inputs, random cohorts and
+For periodic checkpoint banks, recorded inputs, random cohorts and
 stagnation stopping, use the complementary [replay controller](CHECKPOINT_REPLAY.md).
 
 `scripts/dev_explore.py` explores explicit input choices from an exact own-package

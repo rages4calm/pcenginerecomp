@@ -144,20 +144,7 @@ def validate_firmware_services(config):
             raise ValueError('card_data stands in for bios in a payload sandbox or a card-data boot; declare one or the other')
     elif 'bios' not in config or not (reset or sandbox):
         raise ValueError('Firmware services model the Super System Card: use its hashed reset boot or a payload sandbox with bios')
-    if config['runtime'].get('recorder_profile', 'hardware') != 'hardware':
-        raise ValueError('Firmware services exclude historical recorder profiles')
     return section
-
-
-def _validate_recorder_runtime(runtime, *, hucard_boot, input_script):
-    """One recorder recipe contract shared by preparation and admission."""
-    if 'recorder_profile' not in runtime:
-        return
-    _choice(runtime['recorder_profile'], ('hardware', 'pcehawk-2.3.1'), 'recorder_profile')
-    if runtime['recorder_profile'] != 'hardware' and (not hucard_boot or not input_script
-            or runtime['video'] != 'continuous' or runtime.get('vdc_access') != 'immediate'
-            or runtime['joypad'] != 2 or runtime['multitap'] != 'on'):
-        raise ValueError('Historical recorder profile requires HuCard/input script/continuous/immediate/two-button/multitap on')
 
 
 def _file(base, entry, name):
@@ -713,10 +700,7 @@ def _verify(descriptor: Path, *, allow_revision_override=False,
                 or trace['code_fetch'] != 'separate-v1'):
             raise ValueError('Unsupported bus trace module contract')
     if 'recorder_profile' in manifest:
-        from .emitter import _recorder_profile_contract
-        recorder = _table(manifest['recorder_profile'], {'schema','profile','protocol'}, name='module.recorder_profile')
-        if type(recorder['schema']) is not int or recorder != _recorder_profile_contract():
-            raise ValueError('Unsupported recorder profile module contract')
+        raise ValueError('Module was emitted with the removed PCEHawk recorder profile; regenerate it')
     if 'observation_profile' in module:
         _module_observation_profile(base, module['observation_profile'], files, manifest)
     admitted_history = None
@@ -745,7 +729,7 @@ def _verify(descriptor: Path, *, allow_revision_override=False,
         if not size or load + size > 0x200000 or any(bank not in {*range(0x80, 0x88), 0xf8}
                 for bank in range(load >> 13, ((load + size - 1) >> 13) + 1)):
             raise ValueError("Payload must fit standard CD/work RAM")
-    runtime = _table(config["runtime"], {"tier", "video", "cd_unknown_status", "joypad", "region", "multitap"}, optional={"audio", "audio_profile", "audio_rate", "audio_timing", "vdc_access", "native_span", "cd_timing", "cd_subchannel", "recorder_profile"}, name="runtime")
+    runtime = _table(config["runtime"], {"tier", "video", "cd_unknown_status", "joypad", "region", "multitap"}, optional={"audio", "audio_profile", "audio_rate", "audio_timing", "vdc_access", "native_span", "cd_timing", "cd_subchannel"}, name="runtime")
     if 'native_span' in runtime:
         _integer(runtime['native_span'], 1, 256, 'native_span')
         if runtime['native_span'] > 1 and 'native_span' not in manifest:
@@ -770,9 +754,6 @@ def _verify(descriptor: Path, *, allow_revision_override=False,
         _choice(runtime["vdc_access"], ("queued", "immediate"), "vdc_access")
         if not (reset_boot or "bios" in config or "card_data" in config or runtime["video"] == "continuous"):
             raise ValueError("vdc_access requires an enabled clocked VDC profile")
-    _validate_recorder_runtime(runtime, hucard_boot=hucard_boot, input_script='input_script' in config)
-    if runtime.get('recorder_profile','hardware') != 'hardware' and 'recorder_profile' not in manifest:
-        raise ValueError('Historical recorder profile requires a regenerated recorder-capable native module')
     if 'firmware_services' in config:
         validate_firmware_services(config)
     elif 'card_data' in config:
@@ -1187,7 +1168,7 @@ def command_for(project: dict, binary: Path, *, dev_port=None, start_paused=Fals
             or adapter is not None or code_capture is not None or bus_trace is not None or disc_origin
             or 'input' in files):
         # A bound input script drives only the live host loop; branch candidates
-        # run on CORE clones with their own inputs, so a scripted (TAS) session
+        # run on CORE clones with their own inputs, so a scripted session
         # can be paused and branched. The live CORE/HOST stay byte-checked.
         raise ValueError('Branch evaluation requires paused headless TCP/checkpoints without observers, adapters or desktop input profiles')
     if type(start_paused) is not bool or type(memory_write) is not bool:
@@ -1223,7 +1204,7 @@ def command_for(project: dict, binary: Path, *, dev_port=None, start_paused=Fals
     command += ["--wall-seconds", str(limits["wall_seconds"])]
     if "audio" in runtime:
         command += ["--audio-output", runtime["audio"]]
-    for field, flag in (("audio_profile", "audio-profile"), ("audio_rate", "audio-rate"), ("audio_timing", "audio-timing"), ("vdc_access", "vdc-access"), ("native_span", "native-span"), ("cd_timing", "cd-timing"), ("cd_subchannel", "cd-subchannel"), ("recorder_profile", "recorder-profile")):
+    for field, flag in (("audio_profile", "audio-profile"), ("audio_rate", "audio-rate"), ("audio_timing", "audio-timing"), ("vdc_access", "vdc-access"), ("native_span", "native-span"), ("cd_timing", "cd-timing"), ("cd_subchannel", "cd-subchannel")):
         if field in runtime:
             command += ["--" + flag, str(runtime[field])]
     for name in sorted(ASSETS & files.keys()):
@@ -1719,24 +1700,6 @@ def _boot_provenance(project, result, *, bram_seeded=None):
         return {"valid": False, "error": str(error)}
 
 
-def _recorder_profile_provenance(project, result):
-    expected = project['config']['runtime'].get('recorder_profile', 'hardware')
-    actual = result.get('recorder_profile') if isinstance(result, dict) else None
-    if expected == 'hardware' and actual is None:
-        return None
-    contract = {
-        'profile': expected, 'scope': 'historical-pcehawk-replay-subset',
-        'knobs': {'block_wait_cycles': 1, 'sprite_status': False,
-                  'vblank_status_master': 237, 'vblank_irq_master': 243,
-                  'irq_poll': 'retire-boundary', 'joypad': 'live-p1-standard2'}}
-    try:
-        valid = expected == 'pcehawk-2.3.1' and json.dumps(actual,sort_keys=True,allow_nan=False) == json.dumps(contract,sort_keys=True)
-    except (ValueError,TypeError):
-        valid = False
-    return dict(valid=valid, expected=expected, reported=actual,
-                scope='Recorder compatibility is not hardware accuracy or synchronized TAS qualification')
-
-
 def _vdc_access_provenance(project, result):
     """Validate an explicitly selected access profile without guessing legacy output."""
     expected = project["config"]["runtime"].get("vdc_access")
@@ -2030,7 +1993,6 @@ def _run(descriptor: Path, build_dir: Path, receipt_path: Path, *, allow_revisio
     boot_report = _boot_provenance(project, result, bram_seeded=(bram_session.seed_path is not None)
                                    if bram_session is not None else None)
     vdc_report = _vdc_access_provenance(project, result)
-    recorder_report = _recorder_profile_provenance(project, result)
     policy_report = _execution_policy_provenance(project, result, reference_enabled=reference_enabled)
     dispatch_report = _native_dispatch_provenance(project, result, reference_enabled=reference_enabled)
     capture_report = None
@@ -2138,7 +2100,6 @@ def _run(descriptor: Path, build_dir: Path, receipt_path: Path, *, allow_revisio
                             and (bus_trace_report is None or bus_trace_report["valid"])
                             and (boot_report is None or boot_report["valid"])
                             and (vdc_report is None or vdc_report["valid"])
-                            and (recorder_report is None or recorder_report['valid'])
                             and (policy_report is None or policy_report['valid'])
                             and (dispatch_report is None or dispatch_report['valid']),
                "limits": ["Execution receipt is reproducibility evidence, not independent emulator parity",
@@ -2155,8 +2116,6 @@ def _run(descriptor: Path, build_dir: Path, receipt_path: Path, *, allow_revisio
         receipt["boot_validation"] = boot_report
     if vdc_report is not None:
         receipt["vdc_access_validation"] = vdc_report
-    if recorder_report is not None:
-        receipt['recorder_profile_validation'] = recorder_report
     if dispatch_report is not None:
         receipt['native_dispatch_validation'] = dispatch_report
     if policy_report is not None:

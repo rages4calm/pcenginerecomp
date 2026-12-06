@@ -1,6 +1,6 @@
 """Checkpoint-seeded input sweeps with persistent hosts and executed-code novelty.
 
-This is bounded discovery, not a TAS synchronization or whole-game certificate.
+This is bounded discovery, not a synchronization or whole-game certificate.
 Only ordinary inputs advance the guest. Caller callbacks remain a trust boundary.
 """
 from __future__ import annotations

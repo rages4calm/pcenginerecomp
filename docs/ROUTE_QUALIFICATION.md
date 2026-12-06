@@ -1,9 +1,8 @@
 # Qualifying a route natively
 
 `python -m pcerecomp qualify-route PLAN.json OUT` takes one input route, such as
-a TAS input script, from an interpreter run to a fully native run, then checks
-the two against each other. It replaces hand-written per-game drivers. It is the
-procedure used for the Ninja Spirit TAS in [TAS synchronization](TAS_SYNCHRONIZATION.md).
+a recorded input script, from an interpreter run to a fully native run, then
+checks the two against each other. It replaces hand-written per-game drivers.
 
 ## Plan
 

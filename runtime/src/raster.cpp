@@ -15,7 +15,6 @@ void Vdc::latch_vertical() {
 void Vdc::enable_raster() {
     const bool reset_output=video.enabled;
     raster=RasterTiming{}; raster.enabled=true;
-    recorder_display_start=286;
     pending_vram_read=pending_vram_write=false;
     vram_transfer_delay=0;vram_cpu_cycles=0;
     update_vram_busy();
@@ -79,13 +78,13 @@ void Vdc::raster_event() {
         if(dma_enabled) vblank_dma();
         else if(reg[15]&16) throw Fault("VDC automatic SATB DMA is not implemented");
         if(reg[5]&8) {
-            if(recorder_profile==RecorderProfile::hardware) {status|=32;irq1=true;}
+            status|=32;irq1=true;
             ++r.vblank_events;
         }
     }
     if(event==3 && sprite_overflow) {
         sprite_overflow=false;
-        if((reg[5]&2) && recorder_profile==RecorderProfile::hardware) { status|=2;irq1=true; }
+        if(reg[5]&2) { status|=2;irq1=true; }
     }
     if(event==4) {
         compare_line();
@@ -136,13 +135,8 @@ void Vdc::line_tick(const Vce* palette) {
         video.latch_mode(*this);sprite_mode=reg[9];
         r.v_state=3; r.v_remaining=static_cast<int>(r.vertical[3]);
     } else if(r.line==r.total_lines-1) r.vsync=true;
-    // PCEHawk runs a pending VRAM-VRAM DMA after the finished line's cycles,
-    // before ScanLine++, when that line was outside active display.
-    if(recorder_profile==RecorderProfile::pcehawk_2_3_1)recorder_dma_line(r.line);
     if(++r.line==r.total_lines) { r.line=0; ++r.frames; }
     r.hsync=true;
-    if(recorder_profile==RecorderProfile::pcehawk_2_3_1 && !r.line)
-        recorder_display_start=(reg[12]>>8)+(reg[12]&31);
 }
 void Vdc::advance_raster(std::uint64_t delta, const Vce* palette) {
     if(!raster.enabled) return;
@@ -154,17 +148,9 @@ void Vdc::advance_raster(std::uint64_t delta, const Vce* palette) {
         // The divider is 2, 3 or 4: take the remainder without dividing by a variable.
         const unsigned phase=r.divider==4 ? (r.hclock&3):r.divider==2 ? (r.hclock&1):(r.hclock%3);
         const unsigned to_dot=r.divider-phase;
-        const bool recorder=recorder_profile==RecorderProfile::pcehawk_2_3_1;
-        const unsigned recorder_edge=recorder ? (r.hclock<237 ? 237:r.hclock<243 ? 243:1365):1365;
-        const auto chunk=std::min<std::uint64_t>({delta,to_dot,1365-r.hclock,recorder_edge-r.hclock});
+        const auto chunk=std::min<std::uint64_t>({delta,to_dot,1365-r.hclock});
         r.hclock+=static_cast<unsigned>(chunk); r.master_ticks+=chunk; delta-=chunk;
         if(chunk==to_dot) { dot_tick();if(video.enabled) video.pixel(*this,*palette); }
-        // Historical PCEHawk executes 79 then 2 fast CPU cycles before the
-        // VBlank status and IRQ checks. This is a recorder subset, not an
-        // electrical VDC timing correction; the default phase model is intact.
-        if(recorder && r.hclock==237 &&
-           r.line==std::min(261U,recorder_display_start+unsigned(reg[13])+1) && (reg[5]&8))status|=32;
-        if(recorder && r.hclock==243 && (status&(32|8)))irq1=true;
         if(r.hclock==1365) line_tick(palette);
         else if(r.hclock==1128) r.hsync=false;
     }
@@ -201,38 +187,20 @@ void Bus::sync(const Cpu& cpu) {
 }
 void Bus::begin_instruction(Cpu& cpu) {
     sync(cpu);
-    if(recorder_profile==RecorderProfile::pcehawk_2_3_1) {
-        const auto opcode=peek(physical(cpu,cpu.pc));
-        if(opcode && (*opcode==0x73 || *opcode==0xC3 || *opcode==0xD3 || *opcode==0xE3 || *opcode==0xF3))
-            validate_recorder_block(cpu,*opcode);
-        recorder_instruction_active=true;recorder_pre_i=(cpu.p&I)!=0;
-        recorder_pre_irq_mask=irq.mask;cpu.irq_sampled=0;return;
-    }
     if(irq.enabled) { sample_interrupt(cpu); return; }
     if(vdc.raster.enabled && vdc.irq1 && !(cpu.p&I)) throw Fault("unmasked IRQ1 delivery is not implemented");
     if(cd.scsi.enabled && cd.irq2() && !(cpu.p&I)) throw Fault("unmasked IRQ2 delivery is not implemented");
 }
-namespace {
-void recorder_poll(Bus& bus,Cpu& cpu) {
-    if(!bus.recorder_instruction_active)throw Fault("recorder retirement requires an instruction boundary");
-    cpu.irq_sampled=static_cast<std::uint8_t>(((cpu.p&I)||bus.recorder_pre_i) ? 0:
-        bus.irq_requests()&~bus.recorder_pre_irq_mask);
-    bus.recorder_instruction_active=false;
-}
-}
 void Bus::retire(Cpu& cpu,unsigned cycles,bool native) {
     cpu.retire(cycles,native);sync(cpu);
-    if(recorder_profile==RecorderProfile::pcehawk_2_3_1)recorder_poll(*this,cpu);
     service_interrupt(cpu);
 }
 void Bus::retire_service(Cpu& cpu,unsigned cycles) {
-    if(recorder_profile!=RecorderProfile::hardware)throw Fault("firmware services require the hardware recorder profile");
     cpu.cycles+=cycles;cpu.ticks+=static_cast<std::uint64_t>(cycles)*cpu.clock_divisor;
     sync(cpu);service_interrupt(cpu);
 }
 void Bus::retire_speed(Cpu& cpu,unsigned divisor,bool native) {
     cpu.retire_speed(divisor,native);sync(cpu);
-    if(recorder_profile==RecorderProfile::pcehawk_2_3_1)recorder_poll(*this,cpu);
     service_interrupt(cpu);
 }
 } // namespace pce

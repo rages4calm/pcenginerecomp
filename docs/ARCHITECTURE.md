@@ -31,16 +31,6 @@ identities still require fresh packages and own states.
 
 ## Coverage interchange and input discovery
 
-The optional [historical recorder profile](TAS_SYNCHRONIZATION.md) keeps its
-device/input configuration immutable and source-bound. Its frame-latched VBlank
-display start is mutable guest state: only that profile uses inner CORE schema 2
-with an explicit profile tag/latch extension. Default hardware remains schema 1
-byte-for-byte, with module ABI 29 unchanged. Instruction-local IRQ sampling
-temporaries must be consumed before a checkpoint; typed decode rejects invalid
-profile/controller configuration and cross-profile CORE versions. Unsupported
-recorder I/O and interrupt prologues stop explicitly. Native and interpreted
-operations use the same qualified boundary and device helpers.
-
 An advisory [coverage atlas](COVERAGE_ATLAS.md) binds an exact raw source hash
 and size to reported classifications, lineage and complete PC/MPR/byte identities.
 JSON and PNG carry the same canonical document; optional legacy channels report
