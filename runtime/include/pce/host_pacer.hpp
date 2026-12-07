@@ -139,4 +139,36 @@ public:
         return missed;
     }
 };
+
+// Running cost of display presents (#162, #165, #207), kept as two parts: a
+// plain present (drawing, uploading and the present call) and the extra time
+// an in-between image takes the renderer. One combined average let in-between
+// presents (about 3x a plain one) price out plain ones too, so a guest a few
+// ms behind deferred whole refreshes and guest frames were never shown (#207,
+// presents fell below guest frames at 75 Hz). Priced apart, a refresh that
+// cannot afford an in-between still shows the guest frame plainly.
+class PresentBudget {
+    std::uint64_t plain_ns_=0,between_ns_=0;
+    // Running average (1/8 weight). #165: one outlier must not dominate; the
+    // first sample is capped at `first_cap`, later ones at twice the estimate
+    // plus 1 ms.
+    static void sample(std::uint64_t& average,std::uint64_t value,std::uint64_t first_cap) {
+        const auto capped=average ? std::min(value,2*average+1000000):std::min(value,first_cap);
+        average=average ? average-average/8+capped/8:capped;
+    }
+public:
+    std::uint64_t plain_ns() const {return plain_ns_;}
+    // The in-between renderer's own average time, without the plain part.
+    std::uint64_t between_average_ns() const {return between_ns_;}
+    // What an in-between present costs: a plain present plus the renderer's
+    // average and a quarter of it for variation.
+    std::uint64_t between_ns() const {return plain_ns_+between_ns_+between_ns_/4;}
+    void plain_sample(std::uint64_t cost,std::uint64_t refresh_ns) {sample(plain_ns_,cost,refresh_ns);}
+    void between_sample(std::uint64_t cost,std::uint64_t refresh_ns) {sample(between_ns_,cost,refresh_ns);}
+    // #165: an estimate must recover without a present to re-measure it.
+    // Each held-back refresh shrinks it by 1/8, so the present it priced out
+    // is tried again within a few refreshes and its real cost measured.
+    void decline_plain() {plain_ns_-=plain_ns_/8;}
+    void decline_between() {between_ns_-=between_ns_/8;}
+};
 } // namespace pce

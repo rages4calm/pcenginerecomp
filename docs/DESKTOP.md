@@ -34,6 +34,21 @@ physical audio missed during a host stall or prove uninterrupted listening.
 Presentation and input run on the main thread; no unsynchronized GPU or guest
 worker is introduced.
 
+On Windows the desktop host opts the process out of power throttling
+(execution speed, and on Windows 11 timer-resolution coarsening) and puts the
+main thread in the MMCSS `Games` task (#207). Without that, Windows 11 can move
+an unfocused or covered window to efficiency cores at reduced speed and ignore
+its 1 ms timer, which made pacing fall behind and audio stutter when the window
+lost focus. Both are host scheduling only; neither changes guest timing. The
+display status reports them as `power_throttling_opt_out` and `mmcss_games`.
+
+The audio queue (`host` under `audio` in the status) is bounded at 4,410
+frames (100 ms). Playback is steered towards half of that by running up to
+0.5% faster or slower (`rate_ratio`), which absorbs host/device clock drift
+and short stalls without a gap. A submission that would still overflow keeps
+the frames that fit and trims the rest (`trims`, `trimmed_frames`); the queue
+is cleared only on pause, fast-forward and resume (`clears`).
+
 ## Controls
 
 | Action | Keyboard | First available SDL gamepad |

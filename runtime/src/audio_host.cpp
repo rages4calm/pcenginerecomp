@@ -1,6 +1,7 @@
 #include "pce/audio_host.hpp"
 #include <SDL3/SDL.h>
 #include <algorithm>
+#include <cmath>
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -61,7 +62,19 @@ struct AudioHost::Impl {
         counters.dropped_frames+=frames;++counters.clears;
         queued();
     }
+    void steer() {
+        const auto ratio=AudioHost::rate_ratio(counters.queued_frames);
+        if(ratio==counters.rate_ratio)return;
+        checked(SDL_SetAudioStreamFrequencyRatio(stream,static_cast<float>(ratio)),"steer SDL audio rate");
+        counters.rate_ratio=ratio;
+    }
 };
+double AudioHost::rate_ratio(std::uint64_t queued_frames) {
+    // Proportional: full adjustment at an empty or full queue. Quantized to
+    // 1/10 of the range so the stream is not re-tuned on every submission.
+    const double error=(double(std::min<std::uint64_t>(queued_frames,max_queue_frames))-target_queue_frames)/target_queue_frames;
+    return 1+max_rate_adjust*std::round(error*10)/10;
+}
 AudioHost::AudioHost(unsigned input_rate):impl_(std::make_unique<Impl>()) {
     if(input_rate!=44100 && input_rate!=48000)throw std::invalid_argument("Audio input rate requires 44100 or 48000");
     checked(SDL_InitSubSystem(SDL_INIT_AUDIO),"initialize SDL audio");
@@ -85,11 +98,18 @@ void AudioHost::submit(std::span<const std::int16_t> stereo) {
         impl_->counters.dropped_frames+=frames;
         impl_->queued();return;
     }
-    const auto bytes=static_cast<unsigned>(stereo.size()*sizeof(std::int16_t));
-    if(impl_->queued()+bytes>max_queue_frames*FRAME_BYTES) impl_->clear();
-    if(bytes) checked(SDL_PutAudioStreamData(impl_->stream,stereo.data(),static_cast<int>(bytes)),"queue SDL audio PCM");
+    const auto queued=impl_->queued()/FRAME_BYTES;
+    const auto room_frames=queued<max_queue_frames ? max_queue_frames-queued:0;
+    const auto kept=std::min<std::size_t>(frames,room_frames);
+    if(kept<frames) {
+        const auto trimmed=frames-kept;
+        room(impl_->counters.dropped_frames,trimmed);room(impl_->counters.trimmed_frames,trimmed);room(impl_->counters.trims,1);
+        impl_->counters.dropped_frames+=trimmed;impl_->counters.trimmed_frames+=trimmed;++impl_->counters.trims;
+    }
+    if(kept) checked(SDL_PutAudioStreamData(impl_->stream,stereo.data(),static_cast<int>(kept*FRAME_BYTES)),"queue SDL audio PCM");
     impl_->counters.submitted_frames+=frames;
     impl_->queued();
+    impl_->steer();
 }
 void AudioHost::set_paused(bool paused) {
     if(paused==impl_->paused) return;
