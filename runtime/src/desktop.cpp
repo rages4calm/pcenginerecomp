@@ -1,6 +1,7 @@
 #include "pce/desktop.hpp"
 #include "pce/desktop_input.hpp"
 #include "pce/host_pacer.hpp"
+#include "desktop_scheduling.hpp"
 #include "pce/runtime.hpp"
 #include <SDL3/SDL.h>
 #if SDL_VERSION_ATLEAST(3,4,0)
@@ -40,8 +41,9 @@ struct DesktopHost::Impl {
     std::array<std::uint16_t,5> pressed{};
     HostPacer pacer;
     PresentClock present_clock;
-    std::uint64_t render_average_ns=0;
-    std::uint64_t present_cost_ns=0,deferred_vblank=0;
+    PresentBudget budget;
+    std::uint64_t deferred_vblank=0;
+    std::uint64_t afford_ticks=0;  // Guest ticks of the last refresh judged affordable.
     // Missed refreshes, counted exactly: refreshes that elapsed while display
     // pacing ran unpaused, minus the ones handled by a present or a skip. The
     // old count was predicted from vblank estimates and overcounted (presents
@@ -65,10 +67,15 @@ struct DesktopHost::Impl {
     // interpolated presents (0 and 8 ms fewer). A refresh the guest cannot
     // afford keeps showing the previous image.
     static constexpr std::uint64_t kDisplayLagNs=4000000;
-    bool afford_present(std::uint64_t now,std::uint64_t guest_ticks) {
-        const auto end=now+present_cost_ns;
+    bool fits(std::uint64_t now,std::uint64_t guest_ticks,std::uint64_t cost) const {
+        const auto end=now+cost;
         const auto wall=pacer.guest_ticks_at(end>kDisplayLagNs ? end-kDisplayLagNs:0);
-        if(!wall || guest_ticks>=*wall)return true;
+        return !wall || guest_ticks>=*wall;
+    }
+    // Priced as a plain present (#207); whether an in-between also fits is
+    // decided separately by between_affordable().
+    bool afford_present(std::uint64_t now,std::uint64_t guest_ticks) {
+        if(fits(now,guest_ticks,budget.plain_ns())) {afford_ticks=guest_ticks;return true;}
         // Counted once per refresh; it may still present later in the window.
         const auto vblank=present_clock.next_vblank(now);
         if(vblank!=deferred_vblank) {
@@ -78,7 +85,7 @@ struct DesktopHost::Impl {
             // whole run). Each deferred refresh shrinks it by 1/8, so a
             // present becomes affordable within a few refreshes and its real
             // cost is measured again.
-            present_cost_ns-=present_cost_ns/8;stats.display_cost_ns=present_cost_ns;
+            budget.decline_plain();stats.display_cost_ns=budget.plain_ns();
         }
         return false;
     }
@@ -148,7 +155,9 @@ struct DesktopHost::Impl {
             if(keyboard_pending[slot][n] || gamepad_pending[slot][n])value|=1u<<n;
         return value;
     }
+    detail::HostScheduling scheduling;
     ~Impl() {
+        detail::restore_host_scheduling(scheduling);
         for(auto* gamepad:gamepads)if(gamepad)SDL_CloseGamepad(gamepad);
 #if SDL_VERSION_ATLEAST(3,4,0)
         if(gpu && renderer) {
@@ -666,6 +675,10 @@ DesktopHost::DesktopHost(const DesktopOptions& options):impl_(std::make_unique<I
     checked(SDL_SetWindowMinimumSize(p.window,128,120),"set minimum window size");
     p.focused=(SDL_GetWindowFlags(p.window)&SDL_WINDOW_INPUT_FOCUS)!=0;
     p.open_gamepad();
+    // #207: keep pacing steady when the window loses focus or is covered.
+    p.scheduling=detail::raise_host_scheduling();
+    p.stats.power_throttling_opt_out=p.scheduling.power_throttling_opt_out;
+    p.stats.mmcss_games=p.scheduling.mmcss_games;
 }
 DesktopHost::~DesktopHost()=default;
 bool DesktopHost::poll() {
@@ -989,6 +1002,14 @@ bool DesktopHost::display_present_due(std::uint64_t guest_ticks) {
     const auto now=SDL_GetTicksNS();
     return p.present_clock.due(now) && p.afford_present(now,guest_ticks);
 }
+bool DesktopHost::display_between_affordable() {
+    auto& p=*impl_;
+    if(!p.display_paced)return false;
+    if(p.fits(SDL_GetTicksNS(),p.afford_ticks,p.budget.between_ns()))return true;
+    // Shown plainly instead; the estimate shrinks so it is measured again (#165).
+    p.budget.decline_between();++p.stats.display_between_declined;
+    return false;
+}
 std::optional<std::uint64_t> DesktopHost::display_guest_ticks() const {
     const auto& p=*impl_;
     if(!p.display_paced)return std::nullopt;
@@ -999,8 +1020,9 @@ void DesktopHost::present_display(const VideoFrame* frame,const PresentationStam
     if(!p.display_paced)throw Fault("display present without display pacing");
     if(render_ns) {
         // Running average (1/8 weight) plus a quarter for variation.
-        p.render_average_ns=p.render_average_ns ? p.render_average_ns-p.render_average_ns/8+render_ns/8:render_ns;
-        p.present_clock.set_lead(p.render_average_ns+p.render_average_ns/4);
+        p.budget.between_sample(render_ns,p.present_clock.period_ns());
+        const auto average=p.budget.between_average_ns();
+        p.present_clock.set_lead(average+average/4);
         p.stats.display_lead_ns=p.present_clock.lead_ns();
     }
     const auto start=SDL_GetTicksNS();
@@ -1012,15 +1034,10 @@ void DesktopHost::present_display(const VideoFrame* frame,const PresentationStam
     checked(SDL_RenderPresent(p.renderer),"present display refresh");
     const auto after=SDL_GetTicksNS();
     p.stats.display_upload_ns+=before-start;p.stats.display_present_ns+=after-before;
-    // Running cost of a present (1/8 weight): drawing, uploading and the call.
-    const auto cost=render_ns+(after-start);
-    // #165: one outlier must not dominate. The first sample is capped at a
-    // refresh, and later samples at twice the current estimate, before the
-    // running average (1/8 weight) takes them in.
-    const auto refresh=p.present_clock.period_ns();
-    const auto sample=p.present_cost_ns ? std::min(cost,2*p.present_cost_ns+1000000):std::min(cost,refresh);
-    p.present_cost_ns=p.present_cost_ns ? p.present_cost_ns-p.present_cost_ns/8+sample/8:sample;
-    p.stats.display_cost_ns=p.present_cost_ns;
+    // Plain cost of a present: drawing, uploading and the call. The
+    // in-between renderer's time (render_ns) is priced separately (#207).
+    p.budget.plain_sample(after-start,p.present_clock.period_ns());
+    p.stats.display_cost_ns=p.budget.plain_ns();
     // A refresh held back earlier but presented after all is not deferred.
     // (A hold-back just before a vblank and the present just after it serve
     // the same refresh, so either vblank matches.)

@@ -1,4 +1,18 @@
-# Current status — 5 December 2026
+# Current status — 7 December 2026
+
+## Desktop pacing and audio under load (#207)
+
+Display-paced play at 75 Hz fell behind on the owner's machine: presents fell
+below guest frames, most were not interpolated, and audio cleared its whole
+queue up to 50 times a session. Three host-only changes, none touching guest
+timing: an in-between image is priced apart from a plain present, so a refresh
+that cannot afford interpolation still shows the guest frame (`between_declined`);
+the audio queue is steered by up to 0.5% playback rate and trims only the
+frames that overflow instead of clearing 100 ms; on Windows the process opts out
+of power throttling and the main thread joins MMCSS `Games`. Tested by unit
+checks of the budget, rate steering, overflow trimming and the opt-out; the
+owner's 75 Hz sessions have not been re-measured. VRR or a chosen 60 Hz
+fullscreen mode was not added.
 
 ## TAS support removed
 

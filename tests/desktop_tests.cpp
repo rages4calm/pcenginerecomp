@@ -323,6 +323,30 @@ unsigned test_display_pacing() {
             clock.guest_ticks_at(2000*ms+ms/2)==1000+HostPacer::master_clock/2000,"guest time at wall time differs");++checks;
     clock.set_speed(4);clock.plan(1000,2000*ms);
     require(clock.guest_ticks_at(2250*ms)==1000+HostPacer::master_clock,"fast-forward guest time differs");++checks;
+    // #207: plain and in-between presents are priced apart.
+    {
+        PresentBudget budget;
+        budget.plain_sample(40*ms,period);                    // #165: first sample capped at a refresh
+        require(budget.plain_ns()==period,"first plain sample was not capped");
+        PresentBudget priced;
+        for(int n=0;n<64;++n){priced.plain_sample(2*ms,period);priced.between_sample(4*ms,period);}
+        require(priced.plain_ns()>=2*ms-ms/50 && priced.plain_ns()<=2*ms && priced.between_average_ns()<=4*ms &&
+                priced.between_ns()>=priced.plain_ns()+priced.between_average_ns()+priced.between_average_ns()/4-1,
+                "plain and in-between estimates differ");
+        // An in-between present no longer raises the plain estimate.
+        const auto plain=priced.plain_ns();priced.between_sample(9*ms,period);
+        require(priced.plain_ns()==plain && priced.between_average_ns()>4*ms-ms/10,"in-between cost leaked into plain");
+        // An outlier is capped at twice the estimate plus 1 ms.
+        PresentBudget outlier;outlier.plain_sample(2*ms,period);outlier.plain_sample(100*ms,period);
+        require(outlier.plain_ns()==2*ms-2*ms/8+(5*ms)/8,"outlier was not capped");
+        // Declines shrink each estimate by 1/8, independently.
+        const auto between=priced.between_average_ns();
+        priced.decline_between();
+        require(priced.between_average_ns()==between-between/8 && priced.plain_ns()==plain,"between decline differs");
+        for(int n=0;n<64;++n)priced.decline_plain();
+        require(priced.plain_ns()<ms/100,"declined plain estimate did not recover");
+        ++checks;
+    }
     // Present clock: back to back until a present blocks, then 2 ms before each vblank.
     PresentClock present(period,margin);
     require(present.due(0) && present.until_due(0)==0,"an unlocked clock was not due");
@@ -414,6 +438,14 @@ unsigned test_completed_frame_effects() {
         partial.presentation_epoch==7,"current CPU ticks replaced completed-frame timestamp");++checks;
     DesktopHost host({.title="Authored software presentation effects",.scale=1,.hidden=true,
         .paced=false,.display_mode=DisplayMode::square,.effect_settings={0,50}});
+#ifdef _WIN32
+    // #207: every desktop host opts out of Windows power throttling (Windows 10
+    // 1709+; CI and owner machines are newer). MMCSS depends on a service, so
+    // it is reported, not required.
+    require(host.stats().power_throttling_opt_out,"desktop host kept Windows power throttling");++checks;
+#else
+    require(!host.stats().power_throttling_opt_out && !host.stats().mmcss_games,"scheduling claimed off Windows");++checks;
+#endif
     const VideoFrame white{256,240,std::vector<std::uint8_t>(256*240*3,100)};
     const VideoFrame black{256,240,std::vector<std::uint8_t>(256*240*3,0)};
     PresentationStamp stamp{.sequence=1,.ticks=100,.epoch=0,.width=256,.height=240};

@@ -75,10 +75,16 @@ struct DesktopStats {
     std::uint64_t display_lead_ns=0;  // Current render lead of the schedule.
     // Refreshes whose due present was held back at least once because the
     // guest could not afford it (#162; it may still have presented later in
-    // the same refresh), and the running cost of one present (render + upload +
-    // present call). Refreshes with nothing new are skipped, not presented,
+    // the same refresh), and the running cost of one plain present (upload,
+    // drawing and the present call; an in-between image is priced apart). Refreshes with nothing new are skipped, not presented,
     // and counted as repeated.
     std::uint64_t display_deferred=0, display_cost_ns=0;
+    // Refreshes that could afford a plain present but not an in-between
+    // image, so they showed the guest frame plainly (#207).
+    std::uint64_t display_between_declined=0;
+    // Windows: the process opted out of power throttling (EcoQoS and timer
+    // coarsening), and the main thread joined the MMCSS "Games" task (#207).
+    bool power_throttling_opt_out=false, mmcss_games=false;
 };
 
 // Main-thread presentation/input only. No guest clock, controller latch, memory,
@@ -170,6 +176,11 @@ public:
     double display_refresh_hz() const;
     bool display_present_due(std::uint64_t guest_ticks);
     std::optional<std::uint64_t> display_guest_ticks() const;
+    // After display_present_due() (or a present inside pace()) found a plain
+    // present affordable: whether an in-between image also fits (#207). When
+    // not, show the guest frame plainly rather than defer the refresh and
+    // drop guest frames from the screen. Counted as between_declined.
+    bool display_between_affordable();
     // Present a new image (frame and stamp), or the current image again
     // (nullptr, for DisplayPresent::repeated), on the display schedule.
     // render_ns: how long the caller spent drawing this image; the schedule

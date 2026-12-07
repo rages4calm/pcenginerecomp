@@ -319,10 +319,22 @@ every refresh got an image. Where the time goes, as totals in nanoseconds: `fram
 (render_desktop_frame), `between_ns` (the between-frames renderer), `upload_ns`
 (uploading and drawing each presented image) and `present_ns` (the present call,
 mostly the VSync wait). `lead_ns` is the schedule's current render lead,
-`cost_ns` the running cost of one present, and `deferred` counts refreshes whose
-due present was held back because the guest could not afford it and that
-refresh got no present at all. `repeated` now counts
-refreshes skipped because nothing new was ready.
+`cost_ns` the running cost of one plain present (upload, drawing and the
+present call), and `deferred` counts refreshes whose due present was held back
+because the guest could not afford even a plain present and that refresh got no
+present at all. `repeated` now counts refreshes skipped because nothing new was
+ready.
+
+An in-between image is priced separately (#207): a refresh that can afford a
+plain present but not the between-frames renderer on top shows the guest
+frame's own image instead, and counts in `between_declined`. One combined
+estimate used to let in-between presents, about three times a plain one,
+price out whole refreshes, so a guest a few milliseconds behind dropped guest
+frames from the screen (presents fell below guest frames at 75 Hz). Each
+declined refresh shrinks the in-between estimate by 1/8, so interpolation is
+tried again within a few refreshes. On Windows `power_throttling_opt_out` and
+`mmcss_games` report the scheduling described in
+[DESKTOP.md](DESKTOP.md).
 
 Measured on Windows with a 74.97 Hz display and the
 [widescreen example](../examples/widescreen/README.md), whose renderer moves the

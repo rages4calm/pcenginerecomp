@@ -15,6 +15,14 @@ static auto accounting(const pce::AudioHostStats& s) {
 }
 int main() {try {
     require(SDL_WasInit(SDL_INIT_AUDIO)==0,"audio test inherited an initialized output device");
+    // #207 rate steering: centred at the target, at most 0.5%, monotonic.
+    using pce::AudioHost;
+    require(AudioHost::rate_ratio(AudioHost::target_queue_frames)==1,"target queue was steered");
+    require(AudioHost::rate_ratio(0)==1-AudioHost::max_rate_adjust &&
+            AudioHost::rate_ratio(AudioHost::max_queue_frames)==1+AudioHost::max_rate_adjust &&
+            AudioHost::rate_ratio(10*AudioHost::max_queue_frames)==1+AudioHost::max_rate_adjust,"rate steering bound");
+    for(unsigned frames=0;frames<AudioHost::max_queue_frames;frames+=7)
+        require(AudioHost::rate_ratio(frames)<=AudioHost::rate_ratio(frames+7),"rate steering is not monotonic");
     require(SDL_SetHintWithPriority(SDL_HINT_AUDIO_DRIVER,"pce-no-such-audio-driver",SDL_HINT_OVERRIDE),"set invalid test driver");
     bool refused=false;
     try{pce::AudioHost invalid;}catch(const std::runtime_error& error){refused=!std::string(error.what()).empty();}
@@ -47,7 +55,11 @@ int main() {try {
                     "SDL byte/frame accounting or high-water bound");
         }
         require(host.stats().submitted_frames==64*pce::AudioHost::max_queue_frames,"submitted frame count");
-        require(host.stats().clears>0 && host.stats().dropped_frames>0,"unthrottled producer did not discard stale queue");
+        // #207: overflow trims only what does not fit; the queue is never cleared.
+        require(host.stats().clears==0 && host.stats().trims>0 && host.stats().trimmed_frames>0 &&
+                host.stats().dropped_frames==host.stats().trimmed_frames,"overflow cleared the queue instead of trimming");
+        require(host.stats().queued_frames>=pce::AudioHost::max_queue_frames/2,"overflow trimming emptied the queue");
+        require(host.stats().rate_ratio>1,"a full queue did not speed playback up");
         host.set_paused(true);const auto paused=host.stats();
         require(paused.queued_bytes==0 && paused.queued_frames==0 && paused.pauses==1,"pause failed to empty actual SDL queue");
         const std::array<std::int16_t,4> small{120,-120,240,-240};

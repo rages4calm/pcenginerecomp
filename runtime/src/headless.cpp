@@ -1500,7 +1500,10 @@ int main(int argc, char** argv) {
                     /double(current->snapshot.completed_ticks-previous->snapshot.completed_ticks);
                 if(phase<1) {
                     shown=previous;  // The image for display time without interpolation.
-                    if(const auto between=pce::desktop_between_renderer()) {
+                    // #207: a refresh with no room for an in-between still
+                    // shows the guest frame plainly, rather than none at all.
+                    const auto between=pce::desktop_between_renderer();
+                    if(between && host.display_between_affordable()) {
                         const pce::DesktopFrameInput before(bus,previous->snapshot,*port_view,rendered_drawable,&port_settings);
                         const pce::DesktopFrameInput after(bus,current->snapshot,*port_view,rendered_drawable,&port_settings);
                         const auto between_start=std::chrono::steady_clock::now();
@@ -1536,7 +1539,10 @@ int main(int argc, char** argv) {
                 <<",\"missed\":"<<stats.display_missed<<",\"upload_ns\":"<<stats.display_upload_ns
                 <<",\"present_ns\":"<<stats.display_present_ns<<",\"between_ns\":"<<display_between_ns
                 <<",\"frame_render_ns\":"<<display_frame_render_ns<<",\"lead_ns\":"<<stats.display_lead_ns
-                <<",\"deferred\":"<<stats.display_deferred<<",\"cost_ns\":"<<stats.display_cost_ns<<'}';
+                <<",\"deferred\":"<<stats.display_deferred<<",\"cost_ns\":"<<stats.display_cost_ns
+                <<",\"between_declined\":"<<stats.display_between_declined
+                <<",\"power_throttling_opt_out\":"<<(stats.power_throttling_opt_out ? "true":"false")
+                <<",\"mmcss_games\":"<<(stats.mmcss_games ? "true":"false")<<'}';
         };
 #endif
         const auto publish_frame=[&](bool advanced=true) {
@@ -2026,7 +2032,9 @@ int main(int argc, char** argv) {
             if(audio_device) {
                 const auto& a=audio_device->stats();
                 json<<",\"host\":{\"submitted_frames\":"<<a.submitted_frames<<",\"dropped_frames\":"<<a.dropped_frames
-                    <<",\"clears\":"<<a.clears<<",\"pauses\":"<<a.pauses<<",\"queued_frames\":"<<a.queued_frames
+                    <<",\"clears\":"<<a.clears<<",\"pauses\":"<<a.pauses<<",\"trims\":"<<a.trims
+                    <<",\"trimmed_frames\":"<<a.trimmed_frames<<",\"rate_ratio\":"<<a.rate_ratio
+                    <<",\"queued_frames\":"<<a.queued_frames
                     <<",\"peak_queue_frames\":"<<a.peak_queue_frames;
                 if(p.profile()==pce::AudioProfile::filtered)
                     json<<",\"input_rate\":"<<a.input_rate<<",\"device_rate\":"<<a.device_rate
