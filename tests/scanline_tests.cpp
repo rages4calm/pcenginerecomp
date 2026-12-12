@@ -206,6 +206,8 @@ void background_and_monochrome_modes() {
     // reinterpretation of a scanline already decoded at HDW entry.
     pce::Bus modes;configure(modes,false);
     modes.vdc.reg[9]=3;
+    // CG1's planes 2-3 keep their place: word $FF00 there is colour 8, not 2.
+    modes.vce.palette[8]=0x1C0;
     for(unsigned row=0;row<8;++row) {
         (*modes.vdc.vram)[4096+row]=0x00FF;
         (*modes.vdc.vram)[4104+row]=0xFF00;

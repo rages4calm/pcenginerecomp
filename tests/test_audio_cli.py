@@ -394,7 +394,8 @@ class AudioCliTests(unittest.TestCase):
                           audio["mixed_nonzero"]), (frames, frames, frames, frames))
         self.assertFalse(audio["wav_truncated"])
         host = audio["host"]
-        self.assertEqual(set(host), {"submitted_frames", "dropped_frames", "clears", "pauses", "queued_frames", "peak_queue_frames"})
+        self.assertEqual(set(host), {"submitted_frames", "dropped_frames", "clears", "pauses", "queued_frames", "peak_queue_frames",
+                                         "trims", "trimmed_frames", "rate_ratio"})
         self.assertGreater(host["submitted_frames"], 0)
         self.assertEqual(host["submitted_frames"], frames)
         self.assertEqual(host["dropped_frames"], host["submitted_frames"])

@@ -53,7 +53,10 @@ def video_program():
     put(3, 2)
     for word in [0x55AA]*8 + [0x0F33]*8:
         put(0x13, word & 255, 0x23, word >> 8)
-    for index, color in ((0, 7), (33, 0x38), (34, 0x1C0), (35, 0x1FF)):
+    # CG1's planes 2-3 are colours 4, 8 and 12 of the tile palette; give them
+    # the same literal colours as 1, 2 and 3 so both banks share one picture.
+    for index, color in ((0, 7), (33, 0x38), (34, 0x1C0), (35, 0x1FF),
+                         (36, 0x38), (40, 0x1C0), (44, 0x1FF)):
         store(0x402, index)
         store(0x403, 0)
         store(0x404, color & 255)
