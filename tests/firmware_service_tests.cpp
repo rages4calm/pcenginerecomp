@@ -691,6 +691,58 @@ void vdc_routines() {
         require(ram(b,0x20F3)==0x88 && (b.vdc.reg[5]&0xFF)==0x88 && r.exit.cycles==42+2,"ex_irqon CR differs");
     }
 }
+// Bank-0 entries added from nativepce's System Card record review: each
+// expected value is worked by hand from the routine's instructions and the
+// HuC6280 cycle table (+1 cycle per VDC port store).
+void bank0_routines() {
+    const auto vdc_machine=[] {auto bus=machine();bus->kind[0xFF]=pce::BankKind::io;bus->enable_vdc();return bus;};
+    {   // ex_irqoff: RMB3 $F3, R5 low = $F3. JMP 4, RMB 7, LDA# 2, STA zp 4, STA 5+1, LDA zp 4, STA 5+1, RTS 7.
+        auto bus=vdc_machine();auto& b=*bus;auto services=all();
+        (*b.bytes)[0x1F00F3]=0x88;
+        auto s=called(0xE087);s.p=pce::C;
+        const auto r=run(b,services,s);
+        require(ram(b,0x20F3)==0x80 && (b.vdc.reg[5]&0xFF)==0x80 && ram(b,0x20F7)==0x05,"ex_irqoff CR differs");
+        require(r.exit.a==0x80 && r.exit.p==(pce::C|pce::N) && r.exit.cycles==38+2,"ex_irqoff registers or cycles differ");
+    }
+    {   // ex_dmamod: A & $1F to $2243 and R15 low. 4+2+5+2+4+5+5+5+7 = 39, +2 port cycles.
+        auto bus=vdc_machine();auto& b=*bus;auto services=all();
+        auto s=called(0xE09C);s.a=0xF3;s.p=pce::C;
+        const auto r=run(b,services,s);
+        require(ram(b,0x2243)==0x13 && (b.vdc.reg[15]&0xFF)==0x13 && ram(b,0x20F7)==0x0F,"ex_dmamod DCR differs");
+        require(r.exit.a==0x13 && r.exit.p==pce::C && r.exit.cycles==39+2,"ex_dmamod registers or cycles differ");
+    }
+    {   // ex_setdma: R16=_bx, R17=_dx, R18=_cx (starting the copy), register select restored.
+        // JMP 4, LDA zp 4, PHA 3, 3 x (2+4+5+4+5+4+5), PLA 4, STA zp 4, STA 5, RTS 7 = 118, +10 port cycles.
+        // The full video machine: the bare VDC refuses DMA triggers.
+        auto bus=machine();bus->kind[0xFF]=pce::BankKind::io;bus->enable_video();auto& b=*bus;auto services=all();
+        (*b.bytes)[0x1F00F7]=0x07;
+        const std::uint8_t args[]={0x00,0x00,0x00,0x10,0x00,0x00,0x00,0x20};  // $F8..$FF: _ax=0 _bx=$1000 _cx=0 _dx=$2000
+        for(unsigned i=0;i<8;++i)(*b.bytes)[0x1F00F8+i]=args[i];
+        (*b.vdc.vram)[0x1000]=0xBEEF;
+        const auto r=run(b,services,called(0xE0B1));
+        require(ram(b,0x20F7)==0x07 && b.vdc.selected==0x07,"ex_setdma did not restore the selected register");
+        require(b.vdc.vram_dma_pending!=0 || (*b.vdc.vram)[0x2000]==0xBEEF,"ex_setdma did not start the VRAM copy");
+        require(r.exit.a==0x07 && !(r.exit.p&(pce::N|pce::Z)) && r.exit.cycles==118+10,"ex_setdma registers or cycles differ");
+    }
+    struct Bcd {std::uint8_t in,out,flags;unsigned cycles;};
+    // Entry X=$01, P=V. 47: tens*10 at $EC, V cleared by the last ADC; $A5: bad tens, V kept;
+    // $3B: bad units after the tens ADC cleared V.
+    for(const auto& c:{Bcd{0x47,47,0,66},Bcd{0xA5,0xA5,pce::C|pce::V,30},Bcd{0x3B,0x3B,pce::C,58}}) {
+        auto bus=machine();auto& b=*bus;auto services=all();
+        auto s=called(0xE0B7);s.a=c.in;s.x=0x01;s.p=pce::V;
+        const auto r=run(b,services,s);
+        require(r.exit.a==c.out && r.exit.x==0x01 && r.exit.p==c.flags && r.exit.cycles==c.cycles,"ex_bcdbin differs");
+    }
+    {   // ex_rnd from $2249/$224A/$224B = 1/2/3, C clear: state 5/6, A = 6^5 = 3, C clear, V kept.
+        // 4+5+3*2+5+2+3+3*5+3*5+4+7+7+5+5+7 = 90.
+        auto bus=machine();auto& b=*bus;auto services=all();
+        (*b.bytes)[0x1F0249]=1;(*b.bytes)[0x1F024A]=2;(*b.bytes)[0x1F024B]=3;
+        auto s=called(0xE0BA);s.p=pce::V;
+        const auto r=run(b,services,s);
+        require(ram(b,0x2249)==5 && ram(b,0x224A)==6 && ram(b,0x224B)==3,"ex_rnd state differs");
+        require(r.exit.a==3 && r.exit.p==pce::V && r.exit.cycles==90,"ex_rnd result, flags or cycles differ");
+    }
+}
 // Sprite-table routines on a functional VDC: one entry written at satb_addr + 4*slot.
 void sprite_routines() {
     auto bus=machine();auto& b=*bus;b.kind[0xFF]=pce::BankKind::io;b.enable_vdc();auto services=all();
@@ -914,7 +966,7 @@ void verifier_interval() {
 
 int main() {
     try {
-        display();getver();setvec();binbcd();mul8u();vdc_routines();sprite_routines();screen_mode();palette_command();div16u();joysns();backup_ram();cd_adpcm_status();resumable_ad_read();suspension_survives_checkpoint();cd_read_sectors();cd_base_modes();vsync_and_vdc_handler();timer_handler();psg_dispatch();getfnt_rejects();card_data_only();unreplaced_coverage();boot_state_cycle();restore_keeps_services();refusals();verifier();verifier_interval();
+        display();getver();setvec();binbcd();mul8u();vdc_routines();bank0_routines();sprite_routines();screen_mode();palette_command();div16u();joysns();backup_ram();cd_adpcm_status();resumable_ad_read();suspension_survives_checkpoint();cd_read_sectors();cd_base_modes();vsync_and_vdc_handler();timer_handler();psg_dispatch();getfnt_rejects();card_data_only();unreplaced_coverage();boot_state_cycle();restore_keeps_services();refusals();verifier();verifier_interval();
         std::cout<<"firmware service checks: "<<checks<<'\n';
         return 0;
     } catch(const std::exception& error) {

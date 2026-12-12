@@ -1,4 +1,14 @@
-# Current status — 7 December 2026
+# Current status — 12 December 2026
+
+## Five more System Card services
+
+`ex_irqoff`, `ex_dmamod`, `ex_setdma`, `ex_bcdbin` and `ex_rnd` are now
+cycle-exact replacements (52 services). Each was transcribed from the USA Super
+System Card 3.0's own instructions and is covered by hand-derived unit checks.
+A private authored driver matched all 1,798 calls against the real card under
+`--firmware-verify`, and the replaced run reached the same final machine state.
+The candidates came from reviewing jeff-strutb/nativepce's System Card notes;
+no code from it is used.
 
 ## Desktop pacing and audio under load (#207)
 

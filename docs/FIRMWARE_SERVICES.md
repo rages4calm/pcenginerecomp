@@ -94,6 +94,11 @@ earlier buttons before the replacement runs.
 | `$E0AB` | `ex_setred` | X:A to MARR (R1), then selects VRAM data (R2) |
 | `$E0AE` | `ex_setwrt` | X:A to MAWR (R0), then selects VRAM data (R2) |
 | `$E09F` | `ex_sprdma` | SATB DMA source (R19) from `$2214`/`$2215` |
+| `$E087` | `ex_irqoff` | Clears the VBlank IRQ enable (bit 3 of `$20F3`), then R5 low |
+| `$E09C` | `ex_dmamod` | A & `$1F` to the DCR shadow `$2243`, then R15 low |
+| `$E0B1` | `ex_setdma` | VRAM-to-VRAM DMA: source R16 = `_bx`, destination R17 = `_dx`, length R18 = `_cx` (its high byte starts the copy); restores the selected register `$20F7` |
+| `$E0B7` | `ex_bcdbin` | Packed BCD in A to binary; a digit above 9 returns A unchanged with C set |
+| `$E0BA` | `ex_rnd` | Steps the generator in `$2249`/`$224A` (mixing in `$224B`); A = `$224A` ^ `$2249` |
 | `$E0A2` | `ex_satclr` | Clears the 256-word sprite table at `satb_addr` and resets the slot `$2216` |
 | `$E0A5` | `ex_sprput` | Writes the entry at `$2217-$221E` to slot `$2216` and advances it; a full table sets C |
 | `$E06F` | `ex_scrmod` | Screen mode from A (bits 0, 2), X (width in tiles) and Y (height): VDC R10-R14, the VCE dot clock and MWR via `ex_dotmod`'s body. Out of range: mode 0, 32x30, then A = 1 and C set |
@@ -394,8 +399,11 @@ a description.
 A private run against the real USA Super System Card 3.0 matched all 4,889
 calls of an authored driver (4,950 with the sprite-table routines). It sweeps every `ex_binbcd` input, 3,328 `ma_mul8u`
 operand pairs, every `ex_setvec` slot, the display and version routines, and the
-VDC register routines (all 256 inputs for the MWR and increment routines). See
-[STATUS.md](STATUS.md).
+VDC register routines (all 256 inputs for the MWR and increment routines). A
+second private driver matched all 1,798 calls of `ex_irqoff`, `ex_dmamod` (every
+A), `ex_setdma` (three source/length/destination sets), `ex_bcdbin` (every A,
+with V set and clear) and 1,024 consecutive `ex_rnd` steps; replacing them
+reached the same final machine state. See [STATUS.md](STATUS.md).
 
 Public tests use hand-derived expected values and short authored stand-in
 routines, never System Card bytes. Agreement on an authored fixture shows the

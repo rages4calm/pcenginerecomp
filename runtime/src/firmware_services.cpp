@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <limits>
 #include <sstream>
+#include <utility>
 
 namespace pce {
 namespace {
@@ -19,6 +20,7 @@ constexpr std::array<FirmwareServiceInfo,firmware_service_count> table{{
     {"cd_fade",0xE02D},{"ad_stop",0xE042},{"ad_stat",0xE045},{"ad_read",0xE036},{"cd_read",0xE009},{"ad_trans",0xE033},{"ad_cplay",0xE03F},{"cd_base",0xE006},{"cd_play",0xE012},
     {"ex_vsync",0xE07B},{"irq_vdc",0xE889},{"irq_timer",0xE6CC},{"irq_cd",0xE74F},{"psg_bios",0xE0D8},{"ex_getfnt",0xE060},
     {"ex_bgon",0xE08A},{"ex_sproff",0xE093},
+    {"ex_irqoff",0xE087},{"ex_dmamod",0xE09C},{"ex_setdma",0xE0B1},{"ex_bcdbin",0xE0B7},{"ex_rnd",0xE0BA},
 }};
 
 // Guest-visible primitives with the interpreter's own operation semantics.
@@ -313,6 +315,54 @@ void set_register(Routine& r,FirmwareService service) {
     s.a=r.pull();s.nz(s.a);r.charge(4);r.store(0x0002,s.a,5);r.store(0x0003,s.x,5);
     if(service!=FirmwareService::ex_setrcr)select(r,0x02);
     r.rts();
+}
+// ex_irqoff: RMB3 $F3 (VBlank IRQ off in the CR shadow), then VDC R5 low.
+void irqoff(Routine& r) {
+    auto& s=r.s;r.charge(4);r.bit(0xF3,3,false);
+    select(r,0x05);s.a=r.zp(0xF3);s.nz(s.a);r.charge(4);r.store(0x0002,s.a,5);r.rts();
+}
+// ex_dmamod: A & $1F to the DCR shadow $2243, then VDC R15 low.
+void dmamod(Routine& r) {
+    auto& s=r.s;r.charge(4);and_imm(r,0x1F);r.write(0x2243,s.a);r.charge(5);
+    select(r,0x0F);load_abs(r,0x2243);r.store(0x0002,s.a,5);r.rts();
+}
+// ex_setdma: VRAM-to-VRAM DMA source R16 = _bx ($FA/$FB), destination R17 =
+// _dx ($FE/$FF), length R18 = _cx ($FC/$FD); the length's high byte starts the
+// transfer. The selected register ($F7 and the VDC address) is restored.
+void setdma(Routine& r) {
+    auto& s=r.s;r.charge(4);r.lda_zp(0xF7);r.push(s.a);r.charge(3);
+    for(const auto& [reg,low]:{std::pair<std::uint8_t,std::uint8_t>{0x10,0xFA},{0x11,0xFE},{0x12,0xFC}}) {
+        select(r,reg);r.lda_zp(low);r.store(0x0002,s.a,5);
+        r.lda_zp(static_cast<std::uint8_t>(low+1));r.store(0x0003,s.a,5);
+    }
+    s.a=r.pull();s.nz(s.a);r.charge(4);r.sta_zp(0xF7,s.a);r.store(0x0000,s.a,5);r.rts();
+}
+// ex_bcdbin: packed BCD in A to binary. A digit above 9 returns the input
+// with C set (and V as the last ADC left it); otherwise C clear.
+void bcdbin(Routine& r) {
+    auto& s=r.s;r.charge(4);r.push(s.x);r.charge(3);r.tax();
+    and_imm(r,0xF0);r.compare(s.a,0xA0);r.charge(2);
+    if(!(s.p&C)) {
+        r.branch(false);r.lsr_a();r.sta_zp(0xEC,s.a);r.lsr_a();r.lsr_a();r.clc();  // tens*8, tens*2
+        r.adc(r.zp(0xEC));r.charge(4);r.sta_zp(0xEC,s.a);
+        r.txa();and_imm(r,0x0F);r.compare(s.a,0x0A);r.charge(2);
+        if(!(s.p&C)) {r.branch(false);r.clc();r.adc(r.zp(0xEC));r.charge(4);r.tax();r.clc();}
+        else r.branch(true);
+    } else r.branch(true);
+    r.txa();s.x=r.pull();s.nz(s.x);r.charge(4);r.rts();
+}
+// ex_rnd: the card's 16-bit generator in $2249/$224A ($224B is mixed in).
+// Returns $224A ^ $2249 in A; C is the bit the state rotated in.
+void rnd(Routine& r) {
+    auto& s=r.s;r.charge(4);
+    const auto eor_abs=[&](std::uint16_t address) {s.a^=r.read(address);s.nz(s.a);r.charge(5);};
+    const auto sta_abs=[&](std::uint16_t address) {r.write(address,s.a);r.charge(5);};
+    load_abs(r,0x224A);r.rol_a();r.rol_a();r.rol_a();eor_abs(0x2249);
+    {const bool carry=(s.p&C)!=0;r.flag(C,(s.a&1)!=0);s.a=static_cast<std::uint8_t>((s.a>>1)|(carry ? 0x80:0));s.nz(s.a);r.charge(2);}  // ROR A
+    r.php();
+    load_abs(r,0x224A);eor_abs(0x2249);sta_abs(0x224A);
+    load_abs(r,0x224B);eor_abs(0x2249);sta_abs(0x2249);
+    r.plp();r.rol(0x2249);r.rol(0x224A);load_abs(r,0x224A);eor_abs(0x2249);r.rts();
 }
 // SATB DMA source (VDC R19) from satb_addr at $2214/$2215.
 void sprdma(Routine& r) {
@@ -6167,7 +6217,7 @@ void FirmwareServices::replace(FirmwareService service,Bus& bus,Cpu& s) {
                       service==FirmwareService::ex_sprput || service==FirmwareService::ex_scrmod ||
                       service==FirmwareService::ma_div16u || service==FirmwareService::bm_free ||
                       service==FirmwareService::bm_read || service==FirmwareService::bm_write ||
-                      service==FirmwareService::bm_files);
+                      service==FirmwareService::bm_files || service==FirmwareService::ex_bcdbin);
     }
     bus.begin_instruction(s);
     Routine routine{bus,s};
@@ -6205,6 +6255,11 @@ void FirmwareServices::replace(FirmwareService service,Bus& bus,Cpu& s) {
     case FirmwareService::ex_rcron: case FirmwareService::ex_rcroff: case FirmwareService::ex_irqon: control(routine,service);break;
     case FirmwareService::ex_setrcr: case FirmwareService::ex_setred: case FirmwareService::ex_setwrt: set_register(routine,service);break;
     case FirmwareService::ex_sprdma: sprdma(routine);break;
+    case FirmwareService::ex_irqoff: irqoff(routine);break;
+    case FirmwareService::ex_dmamod: dmamod(routine);break;
+    case FirmwareService::ex_setdma: setdma(routine);break;
+    case FirmwareService::ex_bcdbin: bcdbin(routine);break;
+    case FirmwareService::ex_rnd: rnd(routine);break;
     case FirmwareService::ex_satclr: satclr(routine);break;
     case FirmwareService::ex_sprput: sprput(routine);break;
     case FirmwareService::ex_scrmod: scrmod(routine);break;
