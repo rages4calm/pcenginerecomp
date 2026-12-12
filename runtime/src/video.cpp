@@ -75,7 +75,7 @@ unsigned background_pixel(const Vdc& vdc, unsigned x, unsigned y,
     if(!two_bit) {
         const auto high=word(pattern+8);
         color|=(((high>>shift)&1)<<2)|(((high>>(shift+8))&1)<<3);
-    }
+    } else if(mode&128) color<<=2;  // Planes 2-3 keep their place: colours 0, 4, 8, 12.
     return color ? ((descriptor>>12)<<4)|color:0;
 }
 // background_pixel(vdc,x,0,...) for one line, keeping the words of the current tile.
@@ -99,6 +99,7 @@ public:
         const unsigned shift=7-(x&7);
         unsigned color=((low_>>shift)&1)|(((low_>>(shift+8))&1)<<1);
         if(!two_bit_) color|=(((high_>>shift)&1)<<2)|(((high_>>(shift+8))&1)<<3);
+        else if(mode_&128) color<<=2;  // Planes 2-3: colours 0, 4, 8, 12.
         return color ? ((descriptor_>>12)<<4)|color:0;
     }
 private:

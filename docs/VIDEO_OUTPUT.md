@@ -41,8 +41,9 @@ forced black. A mid-frame display disable outside burst still selects ordinary
 transparent index zero; this is not inferred from current CR bits alone. See
 [independent evidence and unresolved core differences](BURST_COLOR.md).
 
-Background access mode 3 selects two planes from CG0 or CG1 using MWR bit 7.
-The other modes retain all four planes. CG selection follows the existing
+Background access mode 3 selects two planes from CG0 or CG1 using MWR bit 7;
+CG1's planes 2-3 produce colours 0, 4, 8 and 12. The other modes retain all
+four planes. CG selection follows the existing
 vertical MWR latch; it adds no physical VRAM bus scheduling. See
 [the decoding and luminance contracts](VDC.md#two-bit-background-and-digital-monochrome-profiles).
 

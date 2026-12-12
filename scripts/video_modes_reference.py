@@ -209,7 +209,15 @@ def run(args):
                 offset=PALETTE_BYTES+((cg*65536+word)*8+x)
                 if expected[offset]!=wanted:raise ValueError('External word decoder disagrees with literal truth table')
                 literal_checks+=1
-    mismatch=next((i for i,(a,b) in enumerate(zip(actual,expected)) if a!=b),None)
+    # Documented divergence (docs/HARDWARE_RULES.md): CG1 reads planes 2-3,
+    # which this runtime keeps in colour bits 2-3 as the Hudson manual,
+    # pcetech and Mednafen describe. MesenCE puts them in bits 0-1, so its
+    # CG1 colours are moved up two bits before comparing; CG0 is unchanged.
+    wanted=bytearray(expected)
+    cg1=PALETTE_BYTES+65536*8
+    for i in range(cg1,len(wanted)):
+        if wanted[i]:wanted[i]=(wanted[i]&0xF0)|((wanted[i]&3)<<2)
+    mismatch=next((i for i,(a,b) in enumerate(zip(actual,wanted)) if a!=b),None)
     report=dict(schema=1,result='pass' if mismatch is None else 'failed-comparison',
                 mesen_repository=MESEN_REPOSITORY,mesen_commit=MESEN_COMMIT,
                 upstream_sources={name:f'{MESEN_REPOSITORY}/blob/{MESEN_COMMIT}/Core/PCE/{name}' for name in SOURCES},
@@ -221,7 +229,7 @@ def run(args):
                 oracle_sha256=sha(external),adapter_sha256=sha(program),
                 reference_output_sha256=sha(out/'mesen-functions.bin'),toolkit_output_sha256=sha(out/'toolkit.bin'),
                 comparison_first_difference=mismatch,
-                profile='MesenCE default digital grayscale applied to explicitly supplied standard RGB palette; VM3 selected CG word decoded into low two color bits; transparent zero canonicalized',
+                profile='MesenCE default digital grayscale applied to explicitly supplied standard RGB palette; VM3 CG0 word decoded into colour bits 0-1, CG1 compared after moving the reference colour to bits 2-3 (documented divergence); transparent zero canonicalized',
                 scope='complete unchanged default filter header with authored dependency stubs; four byte-identical extracted VDC definitions with authored state context',
                 not_checked=['full Mesen emulator','CPU tiers','VRAM fetch timing','MWR latch edges','CG latch behavior','analog color or colorburst','hardware','retail input','campaign'])
     report['preservation']={path:sha(Path(path))==digest for path,digest in bindings.items()}

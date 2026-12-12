@@ -100,7 +100,10 @@ void background_modes() {
     std::array<std::uint16_t,8> line{};
     // Enumerate every authored eight-pixel two-bit row, then pack its two
     // planes. Expected pixels are the original base-four digits, independent
-    // of the renderer's bit extraction. The unused CG word is its complement.
+    // of the renderer's bit extraction; CG = 1 reads planes 2-3, which keep
+    // their place as colour bits 2-3 (the Hudson VDC manual, Charles
+    // MacDonald's pcetech.txt and Mednafen agree). The unused CG word is its
+    // complement.
     for(unsigned packed=0;packed<65536;++packed) {
         std::array<unsigned,8> expected{};
         std::uint16_t word=0;
@@ -114,7 +117,7 @@ void background_modes() {
             (*vdc.vram)[0x4000+(1-cg)*8]=static_cast<std::uint16_t>(~word);
             pce::render_scanline_indices(vdc,0,0,0,128,static_cast<std::uint16_t>(3+cg*128),line);
             for(unsigned x=0;x<8;++x)
-                require(line[x]==(expected[x] ? 0xF0+expected[x]:0));
+                require(line[x]==(expected[x] ? 0xF0+(expected[x]<<(cg*2)):0));
         }
     }
     // All BAT palettes retain their four-bit stride, rather than shrinking to
@@ -130,7 +133,7 @@ void background_modes() {
         pce::render_scanline_indices(vdc,0,0,0,128,vdc.reg[9],line);
         const auto frame=pce::render_snapshot(vdc,vce);
         for(unsigned x=0;x<8;++x) {
-            const auto index=colors[x] ? palette*16+colors[x]:0;
+            const auto index=colors[x] ? palette*16+(colors[x]<<(cg*2)):0;
             require(line[x]==index);
             require(frame.rgb[x*3]==((index>>3)&7)*255/7);
             require(frame.rgb[x*3+1]==((index>>6)&7)*255/7);
@@ -162,7 +165,7 @@ void background_modes() {
             for(unsigned x=0;x<8;++x) {
                 const auto px=(sx+x)%(width*8),py=sy%(height*8);
                 auto color=(((px/8+(py/8)*3)&15)+(py&7))%4;
-                if(cg) color=((color&1)<<1)|(color>>1);
+                if(cg) color=(((color&1)<<1)|(color>>1))<<2;
                 require(line[x]==color);
             }
         }
@@ -177,7 +180,7 @@ void background_modes() {
         (*vdc.vram)[0x4000+cg*8]=static_cast<std::uint16_t>((color&1 ? 0xFF:0)|(color&2 ? 0xFF00:0));
         vdc.satb[3]=static_cast<std::uint16_t>(front*128);
         pce::render_scanline_indices(vdc,0,0,0,192,static_cast<std::uint16_t>(3+cg*128),line);
-        for(auto pixel:line) require(pixel==(front || !color ? 257u:0xF0+color));
+        for(auto pixel:line) require(pixel==(front || !color ? 257u:0xF0+(color<<(cg*2))));
     }
 }
 void digital_monochrome() {
@@ -255,8 +258,9 @@ void sprite_layouts() {
 void background_fetch_of_random_lines() {
     // 3,000 random VRAM images and register sets through both fetch paths, every map size, scroll
     // and mode; the retained VRAM bus latch is read after each line. The recorded value was taken
-    // from the renderer before the background words were fetched once per tile.
-    constexpr std::uint64_t golden=15694722637505853794ULL;
+    // from the renderer before the background words were fetched once per tile,
+    // and re-recorded when two-plane colours from planes 2-3 moved to bits 2-3.
+    constexpr std::uint64_t golden=6017539353452303808ULL;
     std::uint64_t hash=14695981039346656037ULL;
     const auto mix=[&hash](std::uint64_t value){for(unsigned i=0;i<8;++i)hash=(hash^((value>>(8*i))&255))*1099511628211ULL;};
     for(unsigned seed=1;seed<=3000;++seed) {

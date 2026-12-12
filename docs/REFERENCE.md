@@ -493,7 +493,10 @@ check source rejection and byte-preserving extraction.
 
 This is isolated method/filter execution, **not a full MesenCE emulator run**.
 The fixture explicitly seeds CG latch state; the reference's CG self-assignment
-is not evidence for latch behavior. CPU execution tiers, VRAM fetch scheduling,
+is not evidence for latch behavior. Since December 2026 the toolkit places CG1's
+planes 2-3 in colour bits 2-3 and MesenCE places them in bits 0-1; the script
+compares CG1 after moving MesenCE's colour up two bits
+([evidence](HARDWARE_RULES.md#four-colour-background)). CPU execution tiers, VRAM fetch scheduling,
 MWR latch edges and analog output are outside this adapter. MAME uses a
 [different studio-range grayscale policy](https://github.com/mamedev/mame/blob/master/src/devices/video/huc6260.cpp).
 

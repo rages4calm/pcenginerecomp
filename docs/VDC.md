@@ -261,8 +261,10 @@ hardware-qualified frame output are not implemented by this inspector.
 
 MWR bits 0–1 select background access width. Modes 0/1/2 decode all four
 planes as before. Mode 3 decodes two planes from one word at
-`tile * 16 + row + (MWR.bit7 ? 8 : 0)`. The selected word supplies color bits
-0 and 1; the other CG word is not read. BAT palette selection retains its
+`tile * 16 + row + (MWR.bit7 ? 8 : 0)`. CG0 (planes 0-1) supplies colour bits
+0 and 1; CG1 (planes 2-3) keeps its place as bits 2 and 3, giving colours 0, 4,
+8 and 12 ([evidence](HARDWARE_RULES.md#four-colour-background)). The other CG
+word is not read. BAT palette selection retains its
 16-entry stride and color zero selects the shared backdrop. Sprite access
 width remains a separate selection in MWR bits 2–3.
 

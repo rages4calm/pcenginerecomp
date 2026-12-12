@@ -1,5 +1,17 @@
 # Current status — 12 December 2026
 
+## Disputed hardware rules
+
+[HARDWARE_RULES.md](HARDWARE_RULES.md) records the six places where
+jeff-strutb/nativepce found the Hudson manuals disagreeing with emulators,
+with what pcetech, Mednafen, Mesen2, Geargrafx and MAME each do. One runtime
+change: in four-colour background mode, planes 2-3 now produce colours 0, 4, 8
+and 12 instead of 0-3 (manual, pcetech and Mednafen agree; Geargrafx does not
+implement the mode). Covered by the exhaustive two-plane unit checks, now
+expecting the shifted colours. VRAM-to-VRAM DMA start, multitap reads after the
+fifth pad, the PSG balance curve and the ADPCM rate are unchanged: their
+evidence is split or indirect and no real-console result was found.
+
 ## Five more System Card services
 
 `ex_irqoff`, `ex_dmamod`, `ex_setdma`, `ex_bcdbin` and `ex_rnd` are now
