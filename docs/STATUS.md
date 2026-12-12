@@ -1,5 +1,16 @@
 # Current status — 12 December 2026
 
+## Hardware-rules test ROM
+
+`scripts/hardware_rules_rom.py` generates an authored HuCARD that prints, on
+one screen, how a machine handles upper-VRAM writes and reads, VRAM-to-VRAM DMA
+during active display and across display start, the VCE 262/263-line bit,
+multitap ports 6-8 and the two-plane background colour index and latch. A
+decoder reads the screen back from a capture. This runtime and Geargrafx 1.8.10
+agree on everything except the four-colour mode, which Geargrafx does not
+implement. No real console has run it yet; see
+[HARDWARE_RULES.md](HARDWARE_RULES.md#test-rom).
+
 ## Disputed hardware rules
 
 [HARDWARE_RULES.md](HARDWARE_RULES.md) records the six places where
