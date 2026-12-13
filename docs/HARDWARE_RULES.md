@@ -39,7 +39,7 @@ program. Nothing is taken from a System Card, a game or another project.
 ```sh
 python scripts/hardware_rules_rom.py build hardware-rules.pce
 python scripts/hardware_rules_rom.py decode CAPTURE.png
-python scripts/hardware_rules_rom.py run --headless BUILD/pce-headless --gear .deps/geargrafx-1.8.10-oracle/Geargrafx.exe --out .local/hw-rules
+python scripts/hardware_rules_rom.py run --headless BUILD/pce-headless --gear .deps/geargrafx-oracle/Geargrafx.exe --out .local/hw-rules
 ```
 
 Run the `.pce` on a console (a flash cartridge is enough); the results

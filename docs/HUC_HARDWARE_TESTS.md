@@ -21,7 +21,7 @@ git clone https://github.com/pce-devel/huc .research/huc-0230c17
 git -C .research/huc-0230c17 checkout 0230c17
 python scripts/huc_hardware_tests.py build --huc .research/huc-0230c17 --out .local/huc-tests/roms
 python scripts/huc_hardware_tests.py compare --roms .local/huc-tests/roms --headless BUILD/pce-headless \
-    --gear .deps/geargrafx-1.8.10-oracle/Geargrafx.exe --out .local/huc-tests/compare
+    --gear .deps/geargrafx-oracle/Geargrafx.exe --out .local/huc-tests/compare
 ```
 
 `build` compiles PCEAS from the pinned checkout with the local C compiler
