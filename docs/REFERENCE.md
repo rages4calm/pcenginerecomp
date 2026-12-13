@@ -869,9 +869,10 @@ Every report was identical apart from the oracle identity:
   reference processes made `read-cross-leadout-check-condition` stream an
   unexpected payload on *both* versions, and sequential runs passed on both.
 
-The 1.8.4 baseline below stays at `.deps/geargrafx-1.8.4-oracle/` for
-reproducing historical results bound to its executable digest. That includes
-`adpcm_pcm_reference.py`, which pins it together with a matching source tree.
+The 1.8.4 baseline below is no longer kept locally. To reproduce results bound
+to its executable digest, including `adpcm_pcm_reference.py` (which pins it
+together with a matching source tree), unpack the Geargrafx 1.8.4 Windows
+release into `.deps/geargrafx-1.8.4-oracle/`.
 
 The baseline Windows artifact was:
 

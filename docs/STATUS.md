@@ -971,7 +971,7 @@ modified-return or asynchronous routine-closure claim is made.
 
 ## Geargrafx 1.8.10 oracle
 
-The MCP reference oracle at `.deps/geargrafx-oracle/` is now Geargrafx 1.8.10. Every documented executable suite and shard gives the same result as on the 1.8.4 baseline, which is retained at `.deps/geargrafx-1.8.4-oracle/`. TOC plan 25 stays unqualified because it still ends the emulator. Read shards must run sequentially. [Details](REFERENCE.md#reproduce)
+The MCP reference oracle at `.deps/geargrafx-oracle/` is now Geargrafx 1.8.10. Every documented executable suite and shard gives the same result as on the 1.8.4 baseline (no longer kept locally; see [REFERENCE_UPDATES.md](REFERENCE_UPDATES.md)). TOC plan 25 stays unqualified because it still ends the emulator. Read shards must run sequentially. [Details](REFERENCE.md#reproduce)
 
 ## Display shader dedither (#109)
 

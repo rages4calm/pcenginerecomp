@@ -54,9 +54,10 @@ Gear binary was not executed or substituted for historical reference pins.
 1.8.10 is now the current MCP oracle at `.deps/geargrafx-oracle/` (executable
 `017b53f6…`). [Qualification](REFERENCE.md#reproduce): every documented
 executable suite and shard reports the same result as on the 1.8.4 baseline.
-The baseline is retained at `.deps/geargrafx-1.8.4-oracle/` for proofs bound to
-its digest, and so is the Nov 13 `d3e264c` build used by
-[burst colour](BURST_COLOR.md).
+The 1.8.4 baseline and the Nov 13 `d3e264c` build used by
+[burst colour](BURST_COLOR.md) are no longer kept locally; reproducing a proof
+bound to either digest means fetching that build again (1.8.4 goes in
+`.deps/geargrafx-1.8.4-oracle/`).
 
 Two things had to be true first:
 - The shared MCP client now requests `stop_at_start` where offered (#137).
