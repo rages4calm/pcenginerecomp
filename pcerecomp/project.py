@@ -77,8 +77,9 @@ def source_identity(root: Path) -> dict:
                 digest.update(block)
     revision = None
     try:
+        # Git prints paths as UTF-8, whatever the Windows code page is.
         result = subprocess.run(["git", "-C", str(root), "rev-parse", "--show-toplevel", "HEAD"],
-                                capture_output=True, text=True, check=False)
+                                capture_output=True, encoding="utf-8", errors="surrogateescape", check=False)
         if result.returncode == 0:
             top, separator, head = result.stdout.rstrip("\r\n").rpartition("\n")
             if separator and Path(top.strip()).resolve() == root:

@@ -129,6 +129,12 @@ class SourceIdentityTests(unittest.TestCase):
         changed=self.assert_fingerprint(revision=revision)
         self.assertNotEqual(baseline['source_sha256'],changed['source_sha256'])
 
+    def test_real_git_root_with_non_ascii_directory_name_keeps_its_revision(self):
+        for name in ('Jos\u00e9 tools','\u0141\u00f3d\u017a'):
+            with self.subTest(name=ascii(name)):
+                sdk=authored_sdk(self.root/name)
+                self.assert_fingerprint(sdk,self.repository(sdk))
+
     def test_real_enclosing_git_repo_does_not_supply_nested_sdk_revision(self):
         self.repository(self.root)
         self.assert_fingerprint()

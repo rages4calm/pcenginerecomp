@@ -412,7 +412,7 @@ def verify_closure(context, build_dir: Path) -> dict:
     configuration = configuration_identity(context, build_dir)
     allowed = _audit_paths(context, build_dir)
     deps = subprocess.run([str(context['tools']['ninja']), '-C', str(build_dir), '-t', 'deps'],
-        env=context['environment'], capture_output=True, text=True, check=True, timeout=30).stdout
+        env=context['environment'], capture_output=True, encoding='utf-8', check=True, timeout=30).stdout
     headers = {str(allowed(line.strip())) for line in deps.splitlines() if line.startswith('    ')}
     if not headers:
         raise ValueError('Missing actual compiler dependency closure')

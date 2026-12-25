@@ -238,7 +238,7 @@ def _target_name(name):
 
 def _captured(context, binary, *arguments):
     result = subprocess.run([str(context['tools']['ninja']), '-C', str(binary), *arguments],
-                            env=context['environment'], capture_output=True, text=True,
+                            env=context['environment'], capture_output=True, encoding='utf-8',
                             check=True, timeout=60)
     return result.stdout
 

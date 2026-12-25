@@ -109,7 +109,7 @@ def qualify(output,generator=None,cmake_args=()):
     build_dir=out/'consumer-build/build';archives=[p for p in build_dir.rglob('*') if p.name in ('libpce-runtime.a','pce-runtime.lib')]
     if len(archives)!=1:raise ValueError('Expected exact official runtime archive')
     options={}
-    for line in (build_dir/'CMakeCache.txt').read_text().splitlines():
+    for line in (build_dir/'CMakeCache.txt').read_text(encoding='utf-8').splitlines():
         if '=' in line and ':' in line.split('=',1)[0]:
             key,value=line.split('=',1);options[key.split(':',1)[0]]=value
     probe=out/'probe';probe.mkdir(exist_ok=False);module=out/'consumer/module';source=Path(__file__).with_name('probe.cpp')
