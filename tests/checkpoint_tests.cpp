@@ -132,6 +132,25 @@ struct PrivateFiles {
         const auto p=path(name);std::ofstream out(p,std::ios::binary);out.write(reinterpret_cast<const char*>(bytes.data()),bytes.size());require(bool(out),"Cannot write new corrupted test copy");return p;
     }
 };
+// Legal display timings save at every point of the frame: a line shorter than the
+// VCE's, and a vertical start that leaves no display in the frame.
+void display_timing_matrix() {
+    struct Timing {unsigned vce,hsr,hdr,vpr;};
+    for(const auto& t:{Timing{0,0x0202,0x031F,0x0F02},Timing{0,0x0202,0x001F,0x0F02},Timing{1,0x0202,0x0527,0x0F02},
+                       Timing{2,0x0202,0x103F,0x0F02},Timing{0,0x0202,0x031F,0xFF1F}}) {
+        auto a=configured(pce::AudioProfile::raw,44100,pce::AudioTiming::gear);auto& v=a->bus.vdc;
+        a->bus.write(a->cpu,0x1402,7);a->cpu.mpr={255,248,128,129,130,131,132,0};a->bus.write(a->cpu,0x400,std::uint8_t(t.vce));
+        reg(v,10,t.hsr);reg(v,11,t.hdr);reg(v,12,t.vpr);reg(v,13,239);reg(v,14,3);reg(v,5,0xC0);
+        a->bus.clock_cpu(a->cpu,1000000);
+        std::vector<std::uint8_t> saved;
+        for(unsigned i=0;i<400;++i) {a->bus.clock_cpu(a->cpu,997);saved=pce::encode_checkpoint(a->bus,a->cpu);}
+        auto b=configured(pce::AudioProfile::raw,44100,pce::AudioTiming::gear);pce::restore_checkpoint(b->bus,b->cpu,saved);
+        for(unsigned cycles:{7u,997u,100001u}) {
+            a->bus.clock_cpu(a->cpu,cycles);b->bus.clock_cpu(b->cpu,cycles);
+            require(pce::encode_checkpoint(a->bus,a->cpu)==pce::encode_checkpoint(b->bus,b->cpu),"Continued display timing differs");
+        }
+    }
+}
 template<class F> void refuses(F operation,const char* why) {bool rejected=false;try{operation();}catch(const std::exception&){rejected=true;}require(rejected,why);}
 void envelope() {
     PrivateFiles f;const std::string identity(64,'a');auto live=configured(pce::AudioProfile::filtered,48000,pce::AudioTiming::gear);seed(*live);
@@ -219,4 +238,4 @@ void envelope() {
     require(!pce::checkpoint_hex_identity(std::string(64,'A'))&&!pce::checkpoint_hex_identity(std::string(63,'a'))&&pce::checkpoint_hex_identity(identity),"Exact lowercase identity syntax differs");
 }
 }
-int main(){try{audio_device_matrix();mapper_matrix();envelope();std::cout<<checks<<" checkpoint state/continuation checks; host-seeded authored fixtures, no retail\n";return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
+int main(){try{audio_device_matrix();mapper_matrix();display_timing_matrix();envelope();std::cout<<checks<<" checkpoint state/continuation checks; host-seeded authored fixtures, no retail\n";return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

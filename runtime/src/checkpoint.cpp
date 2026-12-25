@@ -17,13 +17,16 @@ struct CheckpointAccess {
     template<class A,class T> static void frame(A& ar,T& f) {
         ar(f.width,f.height);ar.vector(f.rgb,1024u*512u*3u);
     }
+    // The line counter restarts only when a display starts. A vertical start past
+    // the end of the frame never gets there, so the count runs on over frames.
+    static constexpr unsigned max_raster_line=0x3FFFFFFF;
     static void validate_video(const VideoOutput& v,std::uint64_t ticks) {
         const auto frame=[](const VideoFrame& f) {
             if(f.width>1024 || f.height>512 || ((f.width==0)!=(f.height==0)) ||
                f.rgb.size()!=std::size_t(f.width)*f.height*3) throw Fault("checkpoint invalid video frame geometry");
         };
         frame(v.front_);frame(v.back_);
-        if(v.line_width_>1024 || v.x_>v.line_width_ || v.row_>1024 || v.completed_ticks_>ticks ||
+        if(v.line_width_>1024 || v.x_>v.line_width_ || v.row_>max_raster_line || v.completed_ticks_>ticks ||
            (v.enabled && (!v.back_.width || !v.back_.height)) ||
            (v.active_ && (!v.enabled || v.row_>=v.back_.height)) ||
            v.latch_x_clock_<-1 || v.latch_x_clock_>=1365 ||
@@ -128,13 +131,14 @@ void validate(const Bus& b,const Cpu& c) {
     require(v.vram_transfer_delay>=0 && v.vram_transfer_delay<=24 && v.vram_cpu_cycles<3 &&
             v.satb_pending<=1024 && v.vram_dma_pending<=262144,"checkpoint invalid VDC pending access");
     require(((v.status&64)!=0)==v.has_pending_vram(),"checkpoint inconsistent VDC busy latch");
-    require(v.hsync_start_clock<1365 && v.load_bg_start_clock>=-200 && v.load_bg_start_clock<=1365 &&
+    // A fetch scheduled within the line's last eight dots starts past its end.
+    require(v.hsync_start_clock<1365 && v.load_bg_start_clock>=-200 && v.load_bg_start_clock<1365+8*4 &&
             v.load_bg_end_clock>=0 && v.load_bg_end_clock<=1365,"checkpoint invalid VDC fetch clocks");
     for(const auto& row:v.sprite_rows)require(row.index<64 && row.palette<=240 && !(row.palette%16) && row.x>=-32 && row.x<=1023,
                                             "checkpoint invalid sprite row");
     require(r.hclock<1365 && r.h_state<4 && r.v_state<4 && r.event<=4 &&
             (r.divider==2 || r.divider==3 || r.divider==4) && (r.total_lines==262 || r.total_lines==263) &&
-            r.line<r.total_lines && r.vdc_line<r.total_lines && r.dot<=683 && r.raster_line<=1024,
+            r.line<r.total_lines && r.vdc_line<r.total_lines && r.dot<=683 && r.raster_line<=CheckpointAccess::max_raster_line,
             "checkpoint invalid raster phase");
     require(r.h_remaining>0 && r.h_remaining<=1024 && r.v_remaining>0 && r.v_remaining<=512 &&
             r.event_remaining>=0 && r.event_remaining<=2048,"checkpoint invalid raster countdown");
