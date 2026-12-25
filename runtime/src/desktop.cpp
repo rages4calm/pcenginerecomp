@@ -96,6 +96,7 @@ struct DesktopHost::Impl {
     SDL_ScaleMode filter=SDL_SCALEMODE_NEAREST;
     std::optional<DesktopSettings> display_backup;
     std::uint64_t display_deadline=0;
+    bool maximize_again=false;  // F11 left a maximized window for fullscreen.
     ShaderParameters shader_parameters;
     PresentationEffectSettings effect_settings;
     std::optional<DisplayPalette> display_palette;
@@ -520,6 +521,14 @@ struct DesktopHost::Impl {
             full,display_mode,
             filter==SDL_SCALEMODE_LINEAR ? DisplayFilter::linear:DisplayFilter::nearest};
     }
+    // Previews describe a normal window: F11 from a maximized one restores it
+    // first and maximizes it again when fullscreen ends.
+    void leave_maximized() {
+        if((SDL_GetWindowFlags(window)&(SDL_WINDOW_FULLSCREEN|SDL_WINDOW_MAXIMIZED))!=SDL_WINDOW_MAXIMIZED)return;
+        checked(SDL_RestoreWindow(window),"restore maximized window");
+        checked(SDL_SyncWindow(window),"synchronize restored window");
+        maximize_again=true;
+    }
     void apply_settings(const DesktopSettings& next) {
         const bool full=(SDL_GetWindowFlags(window)&SDL_WINDOW_FULLSCREEN)!=0;
         if(full!=next.fullscreen) {
@@ -539,6 +548,7 @@ struct DesktopHost::Impl {
             checked(SDL_GetWindowSize(window,&actual_width,&actual_height),"query applied display size");
             if(actual_width!=static_cast<int>(next.width) || actual_height!=static_cast<int>(next.height))
                 throw Fault("window system refused display size request");
+            if(maximize_again) {checked(SDL_MaximizeWindow(window),"maximize display window");SDL_SyncWindow(window);maximize_again=false;}
         }
         windowed_extent={next.width,next.height};
         display_mode=next.mode;
@@ -787,8 +797,15 @@ bool DesktopHost::poll() {
                     p.paused=!p.paused;p.pacer.reset();p.clear_pending();
                     checked(SDL_SetWindowTitle(p.window,(p.title+(p.paused ? " [Paused]":"")).c_str()),"update pause title");
                 } else if(key==SDL_SCANCODE_F11) {
-                    if(p.display_backup)cancel_display();
-                    else {auto next=display_settings();next.fullscreen=!next.fullscreen;preview_display(next);display_prompt_seen=true;}
+                    // A refused change is shown to the player. It must not end the
+                    // session, which would lose this session's backup memory.
+                    try {
+                        if(p.display_backup)cancel_display();
+                        else {
+                            p.leave_maximized();
+                            auto next=display_settings();next.fullscreen=!next.fullscreen;preview_display(next);display_prompt_seen=true;
+                        }
+                    } catch(const Fault&) {show_notice("DISPLAY CHANGE REFUSED");}
                 }
             }
         }
