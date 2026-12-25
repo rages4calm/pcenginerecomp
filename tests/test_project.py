@@ -774,6 +774,18 @@ wall_seconds = 5
             (output / "compiled-sources.json").unlink()  # Built by a toolkit that kept no record.
             self.assertTrue(rebuild(rebuild=True))
 
+    def test_backdated_renderer_sources_of_every_accepted_type_are_noticed(self):
+        for name in ('render.cc', 'render.cxx', 'view.hh', 'view.hxx', 'view.inc', 'VIEW.HPP'):
+            with self.subTest(name=name):
+                source, record = self.root/name, self.root/'compiled-sources.json'
+                checked = dict(tool_root=self.root/'tool', files={'port_renderer_source': source})
+                source.write_text('// built\n')
+                record.write_text(json.dumps(project._compiled_sources(checked)))
+                self.assertFalse(project._backdated_sources(project._compiled_sources(checked), record))
+                source.write_text('// restored\n')
+                os.utime(source, (1e9, 1e9))
+                self.assertTrue(project._backdated_sources(project._compiled_sources(checked), record))
+
     def test_valid_identity_and_paths_independent_of_cwd(self):
         old = Path.cwd()
         try:

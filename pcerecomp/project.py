@@ -927,9 +927,10 @@ def build(descriptor: Path, build_dir: Path, *, allow_revision_override=False,
 
 def _compiled_sources(project):
     """Hash the C++ inputs of a plain build by path; the build tool sees only their dates."""
+    from .port_renderer import HEADER_SUFFIXES, SOURCE_SUFFIXES
     paths = {p for p in (project['tool_root']/'runtime').rglob('*') if p.is_file()}
     paths.update(p for key, p in project['files'].items() if key.startswith(('module_', 'port_renderer_')))
-    return {str(p): sha256(p) for p in paths if p.suffix in {'.cpp', '.hpp', '.h'}}
+    return {str(p): sha256(p) for p in paths if p.suffix.lower() in SOURCE_SUFFIXES + HEADER_SUFFIXES}
 
 
 def _backdated_sources(sources, record):
