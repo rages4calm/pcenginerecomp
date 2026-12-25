@@ -924,6 +924,27 @@ def build(descriptor: Path, build_dir: Path, *, allow_revision_override=False,
                           generator=generator, desktop=desktop, cmake_args=cmake_args, rebuild=rebuild)
 
 
+def _compiled_sources(project):
+    """Hash the C++ inputs of a plain build by path; the build tool sees only their dates."""
+    paths = {p for p in (project['tool_root']/'runtime').rglob('*') if p.is_file()}
+    paths.update(p for key, p in project['files'].items() if key.startswith(('module_', 'port_renderer_')))
+    return {str(p): sha256(p) for p in paths if p.suffix in {'.cpp', '.hpp', '.h'}}
+
+
+def _backdated_sources(sources, record):
+    """Whether changed content is dated before the last compile, so the build tool would keep its old object.
+
+    Restored backups, unpacked archives and swapped directories keep their
+    original dates. A build without a record counts as backdated.
+    """
+    try:
+        previous, compiled = json.loads(record.read_text(encoding='utf-8')), record.stat().st_mtime_ns
+        return any(previous.get(name) != digest and Path(name).stat().st_mtime_ns <= compiled
+                   for name, digest in sources.items())
+    except (OSError, ValueError, AttributeError):
+        return True
+
+
 def _previous_plain_build(build_dir, desktop):
     """An in-place rebuild reuses only a completed plain build of the same kind.
 
@@ -957,7 +978,7 @@ def _compile_build(project, build_dir, *, allow_revision_override, generator, de
     commands = _configure_build(project, build_dir, generator=generator, desktop=desktop,
                                 cmake_args=cmake_args, cache_context=cache_context, rebuild=rebuild)
     return _compile_configured(project, build_dir, allow_revision_override=allow_revision_override,
-        desktop=desktop, commands=commands, cache_context=cache_context)
+        desktop=desktop, commands=commands, cache_context=cache_context, rebuild=rebuild)
 
 
 def _configure_build(project, build_dir, *, generator, desktop, cmake_args, cache_context=None, rebuild=False):
@@ -1009,11 +1030,14 @@ def _configure_build(project, build_dir, *, generator, desktop, cmake_args, cach
 
 
 def _compile_configured(project, build_dir, *, allow_revision_override, desktop, commands,
-                        cache_context=None, runner=None):
+                        cache_context=None, runner=None, rebuild=False):
     descriptor = project['descriptor']
     binary_dir = build_dir / 'build'
     cmake = str(cache_context['tools']['cmake']) if cache_context else 'cmake'
     compile_command = [cmake, "--build", str(binary_dir), "--config", "Release", "--target", "pce-consumer", "--parallel", "2"]
+    sources, record = None if cache_context else _compiled_sources(project), build_dir/'compiled-sources.json'
+    if rebuild and _backdated_sources(sources, record):
+        compile_command.append('--clean-first')
     options = {'env':cache_context['environment']} if cache_context else {}
     execute = runner or (cache_context or {}).get('runner', subprocess.run)
     execute(compile_command, check=True, shell=False, **options)
@@ -1028,6 +1052,7 @@ def _compile_configured(project, build_dir, *, allow_revision_override, desktop,
                "output_files": dependencies, "commands": commands + [compile_command],
                "execution_evidence": False}
     if cache_context is None:
+        record.write_text(json.dumps(sources, sort_keys=True), encoding='utf-8')
         _write_new(build_dir / "build-receipt.json", receipt)
     return receipt
 

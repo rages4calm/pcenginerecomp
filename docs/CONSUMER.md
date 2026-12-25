@@ -156,7 +156,9 @@ recoverable build, and with the same `--desktop` choice. It:
 
 1. deletes the old receipt, so an interrupted rebuild leaves none;
 2. regenerates the CMake configuration;
-3. lets the build tool recompile only what changed;
+3. lets the build tool recompile only what changed, or everything when changed
+   source is dated before the previous build (a restored backup, an unpacked
+   archive), because the build tool would keep the old object;
 4. writes a new receipt from the new outputs.
 
 After a toolkit-only change, keep the SDK checkout at the same path. Then the

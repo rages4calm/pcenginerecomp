@@ -742,6 +742,38 @@ wall_seconds = 5
         with self.assertRaises(ValueError):
             project.build(self.descriptor, output, allow_revision_override=True, rebuild=True, recoverable=True)
 
+    def test_rebuild_recompiles_changed_sources_with_older_dates(self):
+        output, source = self.root / "rebuilt", self.root / "tool/runtime/authored.cpp"
+        actual_run, compiles = subprocess.run, []
+        def execute(command, **kwargs):  # Authored stand-in for CMake configure and build.
+            if command[0] != "cmake":
+                return actual_run(command, **kwargs)
+            if "--build" in command:
+                compiles.append("--clean-first" in command)
+                binary = Path(command[2]) / "bin" / ("pce-consumer.exe" if os.name == "nt" else "pce-consumer")
+                binary.parent.mkdir(parents=True, exist_ok=True)
+                binary.write_bytes(b"authored")
+            return subprocess.CompletedProcess(command, 0)
+        pinned = project.source_identity(self.root / "tool")["source_sha256"]
+        def rebuild(**options):
+            current = project.source_identity(self.root / "tool")["source_sha256"]
+            self.descriptor.write_text(self.text.replace(pinned, current))
+            project.build(self.descriptor, output, allow_revision_override=True, **options)
+            return compiles[-1]
+        with patch.object(project.subprocess, "run", side_effect=execute):
+            self.assertFalse(rebuild())
+            self.assertFalse(rebuild(rebuild=True))
+            built = (output / "build-receipt.json").stat().st_mtime
+            source.write_text("// newer\n")
+            os.utime(source, (built + 60, built + 60))
+            self.assertFalse(rebuild(rebuild=True))
+            source.write_text("// restored backup\n")
+            os.utime(source, (built - 3600, built - 3600))
+            self.assertTrue(rebuild(rebuild=True))
+            self.assertFalse(rebuild(rebuild=True))
+            (output / "compiled-sources.json").unlink()  # Built by a toolkit that kept no record.
+            self.assertTrue(rebuild(rebuild=True))
+
     def test_valid_identity_and_paths_independent_of_cwd(self):
         old = Path.cwd()
         try:
