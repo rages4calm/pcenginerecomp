@@ -12,11 +12,11 @@ constexpr auto forever=std::numeric_limits<std::uint64_t>::max();
 constexpr std::uint64_t first_load=3507953;
 using Reply=std::array<std::uint8_t,18>;
 constexpr Reply empty{0x70,0,0,0,0,0,0,0x0A,0,0,0,0,0,0,0,0,0,0};
-constexpr Reply end_volume{0x70,0,5,0,0,0,0,0x0A,0,0,0,0,0x25,0,0,0,0,0};
-constexpr Reply not_data{0x70,0,3,0,0,0,0,0x0A,0,0,0,0,0x1D,0,0,0,0,0};
+constexpr Reply end_volume{0x70,0,5,0,0,0,0,0x0A,0,0x25,0,0,0x25,0,0,0,0,0};
+constexpr Reply not_data{0x70,0,3,0,0,0,0,0x0A,0,0x1D,0,0,0x1D,0,0,0,0,0};
 constexpr Reply unavailable{0x70,0,5,0,0,0,0,0x0A,0,0,0,0,0,0,0,0,0,0};
-constexpr Reply invalid_data{0x70,0,3,0,0,0,0,0x0A,0,0,0,0,0x11,5,0,0,0,0};
-constexpr Reply no_disc{0x70,0,2,0,0,0,0,0x0A,0,0,0,0,0x0B,0,0,0,0,0};
+constexpr Reply invalid_data{0x70,0,3,0,0,0,0,0x0A,0,0x11,0,0,0x11,5,0,0,0,0};
+constexpr Reply no_disc{0x70,0,2,0,0,0,0,0x0A,0,0x0B,0,0,0x0B,0,0,0,0,0};
 unsigned checks=0;
 void require(bool yes,const char* reason) {if(!yes)throw std::runtime_error(reason);++checks;}
 unsigned site(unsigned op,unsigned address=0) {

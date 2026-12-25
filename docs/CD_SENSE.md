@@ -21,9 +21,16 @@ allocation-length promise. All bytes start zero, with these fields:
 | 0 | `$70`, current error with no valid information field |
 | 2 | Pending sense key |
 | 7 | `$0A`, additional length |
+| 9 | The ASC again, where the System Card reads it |
 | 12 | Additional sense code (ASC) |
 | 13 | ASC qualifier |
 | 14 | Field-replaceable-unit value, currently zero |
+
+Byte 9 is the toolkit's addition to Beetle's layout. After a refused command
+the Super System Card 3.0 requests ten bytes, stores byte 2 at `$227D` and byte 9
+at `$227C`, and returns to the game with that code (`$0B`, `$1D`, `$20`, `$25`
+and others). It repeats the command while the code is zero, so with the ASC only at byte
+12 a refused `cd_read` or `cd_play` never returned.
 
 REQUEST SENSE works without a TOC or provider. It snapshots the pending
 context into the response and clears that context **when the complete CDB

@@ -79,10 +79,10 @@ std::array<std::uint8_t,18> sense(pce::CdControl& cd,bool automatic=false) {
 }
 std::array<std::uint8_t,18> expected_sense(bool error) {
     std::array<std::uint8_t,18> bytes{};bytes[0]=0x70;bytes[7]=10;
-    if(error) {bytes[2]=5;bytes[12]=0x20;}return bytes;
+    if(error) {bytes[2]=5;bytes[9]=bytes[12]=0x20;}return bytes;
 }
 std::array<std::uint8_t,18> replacement_sense() {
-    auto bytes=expected_sense(false);bytes[2]=3;bytes[12]=0x11;bytes[13]=5;return bytes;
+    auto bytes=expected_sense(false);bytes[2]=3;bytes[9]=bytes[12]=0x11;bytes[13]=5;return bytes;
 }
 void ready(pce::CdControl& cd) {
     const std::array<std::uint8_t,6> cdb{};send(cd,cdb);later(cd,450000);status(cd,0);

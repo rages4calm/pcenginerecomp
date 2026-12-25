@@ -52,8 +52,11 @@ def stub_plan():return [dict(id='gear-sense-explicit-disagreement',operations=[(
 def serialize(cases):return '\n'.join(' '.join(map(str,o))for case in cases for o in case['operations'])+'\n'
 
 
-def sense_bytes(pending):
-    out=[0]*18;out[0]=0x70;out[2]=pending[0];out[7]=10;out[12:15]=pending[1:];return out
+def sense_bytes(pending,tool=False):
+    # The toolkit repeats the ASC at byte 9, where the System Card reads it.
+    out=[0]*18;out[0]=0x70;out[2]=pending[0];out[7]=10;out[12:15]=pending[1:]
+    if tool:out[9]=pending[1]
+    return out
 
 
 def expected(cases,profile):
@@ -67,7 +70,7 @@ def expected(cases,profile):
             elif op[0]=='c':
                 _,automatic,count,*raw=op;data=[];error=None
                 if raw[0]==3:
-                    if profile!='gear':data=sense_bytes(pending);pending=[0,0,0,0]
+                    if profile!='gear':data=sense_bytes(pending,profile=='tool');pending=[0,0,0,0]
                 elif raw[0]==0:
                     if profile=='beetle'and not mode:error=[2,0x0B,0,0]
                 elif raw[0]==0xDE:
@@ -134,7 +137,7 @@ def check_guest(rows):
     if type(first)is not dict or set(first)!={'kind','values'}or first['kind']!='guest'or len(first['values'])!=19 or any(type(v)is not int for v in first['values']):raise ValueError('Guest CPU type/shape')
     cpu=first['values']
     if cpu[0]!=firmware()[1]or not 0<cpu[16]<=200000 or cpu[17:]!=[1,1]or cpu[8:16]!=[255,248,0,0,0,0,0,0]:raise ValueError('Guest execution endpoints')
-    wanted=[dict(kind='ram',values=[i,v])for i,v in enumerate(sense_bytes([3,0x1D,0,0]))]
+    wanted=[dict(kind='ram',values=[i,v])for i,v in enumerate(sense_bytes([3,0x1D,0,0],True))]
     wanted += [dict(kind='ram',values=[n,v])for n,v in ((0x20,0),(0x21,0),(0x40,2),(0x41,2),(0x44,0),(0x45,0))]
     wanted += [dict(kind='pending',values=[0,0,0,0])]
     validate_rows(rows[1:],wanted);return cpu[16]

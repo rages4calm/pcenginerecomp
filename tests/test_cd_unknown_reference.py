@@ -42,7 +42,7 @@ class UnknownCdReferenceTests(unittest.TestCase):
         ops = [('r', 1), ('u', 1, 6, 0), ('z',), reference.command(0), ('p',), reference.command(3), ('p',), reference.command(3), ('p',)]
         rows = reference.expected([dict(id='life', operations=ops)], 'tool-nec')
         self.assertEqual(rows[3], dict(kind='pending', values=[5, 32, 0, 0]))
-        self.assertEqual(rows[4]['data'], [112, 0, 5, 0, 0, 0, 0, 10, 0, 0, 0, 0, 32, 0, 0, 0, 0, 0])
+        self.assertEqual(rows[4]['data'], [112, 0, 5, 0, 0, 0, 0, 10, 0, 32, 0, 0, 32, 0, 0, 0, 0, 0])
         self.assertEqual(rows[5], dict(kind='pending', values=[0, 0, 0, 0]))
         self.assertEqual(rows[6]['data'], [112, 0, 0, 0, 0, 0, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
 

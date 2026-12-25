@@ -142,6 +142,8 @@ void CdControl::request_sense() {
     // information field valid. Keep host failure addresses out of these bytes.
     scsi.response.fill(0);scsi.response_size=18;scsi.response_index=0;
     scsi.response[0]=0x70;scsi.response[2]=pending_sense.key;scsi.response[7]=0x0A;
+    // The System Card reads ten bytes and takes the error code from byte 9.
+    scsi.response[9]=pending_sense.asc;
     scsi.response[12]=pending_sense.asc;scsi.response[13]=pending_sense.ascq;scsi.response[14]=pending_sense.fru;
     pending_sense=CdSense{};
     phase(data_phase);

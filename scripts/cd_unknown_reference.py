@@ -89,7 +89,7 @@ def expected(cases, profile):
                 rows.append(row)
             elif op[0] == 'c':
                 _, automatic, _, code, *tail = op
-                data = sense.sense_bytes(pending) if code == 3 and profile != 'gear' else []
+                data = sense.sense_bytes(pending, profile.startswith('tool')) if code == 3 and profile != 'gear' else []
                 if code == 3 and profile != 'gear':
                     pending = [0, 0, 0, 0]
                 rows.append(dict(kind='reply', automatic=automatic, cdb=[code, *tail],
@@ -184,7 +184,7 @@ def validate_guest(rows):
         raise ValueError('Autonomous guest CPU type')
     if cpu[0] != firmware()[1] or cpu[8:16] != [255, 248, 0, 0, 0, 0, 0, 0] or not 0 < cpu[16] <= 200000 or cpu[17:] != [2, 1, 1, 0]:
         raise ValueError('Autonomous guest execution/counter endpoint')
-    wanted = [dict(kind='ram', values=[n, v]) for n, v in enumerate(sense.sense_bytes([5, 32, 0, 0]))]
+    wanted = [dict(kind='ram', values=[n, v]) for n, v in enumerate(sense.sense_bytes([5, 32, 0, 0], True))]
     wanted += [dict(kind='ram', values=[0x20 + n, v]) for n, v in enumerate(sense.sense_bytes([0, 0, 0, 0]))]
     wanted += [dict(kind='ram', values=[n, v]) for n, v in zip(range(0x50, 0x58), [2, 2, 0, 0, 0, 0, 0, 0])]
     wanted += [dict(kind='pending', values=[0, 0, 0, 0])]

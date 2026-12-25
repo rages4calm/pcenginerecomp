@@ -6,6 +6,7 @@ from scripts import sense_reference as r
 class SenseReferenceTests(unittest.TestCase):
     def test_fixed_nec_response_has_only_declared_fields(self):
         self.assertEqual(r.sense_bytes([3,0x11,5,0]),[0x70,0,3,0,0,0,0,10,0,0,0,0,0x11,5,0,0,0,0])
+        self.assertEqual(r.sense_bytes([3,0x11,5,0],True),[0x70,0,3,0,0,0,0,10,0,0x11,0,0,0x11,5,0,0,0,0])
     def test_all_allocation_values_remain_eighteen_bytes(self):
         case=r.plans()[-1];actual=r.expected([case],'beetle')
         self.assertEqual(len(actual),256)

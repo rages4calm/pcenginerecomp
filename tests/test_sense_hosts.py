@@ -94,7 +94,7 @@ class SenseHostChecks:
                 empty = bytearray(18)
                 empty[0], empty[7] = 0x70, 0x0A
                 error = bytearray(empty)
-                error[2], error[12] = 2, 0x0B
+                error[2], error[9], error[12] = 2, 0x0B, 0x0B
                 self.assertEqual(ram[:20], bytes(empty)+b'\0\0')
                 self.assertEqual(ram[0x20:0x22], b'\2\2')
                 self.assertEqual(ram[0x40:0x54], bytes(error)+b'\0\0')

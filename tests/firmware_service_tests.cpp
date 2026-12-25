@@ -475,6 +475,30 @@ void cd_read_sectors() {
     for(unsigned i=0;i<300;++i)require(ram(b,0x3400+i)==AuthoredDisc::byte(6,i),"cd_read partial bytes differ");
     require(ram(b,0x3400+300)==0,"cd_read wrote past the requested length");
 }
+// The card's CD routines ask the drive for ten sense bytes after a refused
+// command and take the error code from byte 9 ($225F to $227C). Codes such as
+// $25 (address outside the disc) end the call with the code in A; code 0 means
+// try again, so a reply without it would repeat the command for ever.
+void cd_errors_reach_the_game() {
+    struct Limit final:pce::ServiceBoundary {
+        std::uint64_t ticks=0;
+        void before_instruction(pce::Cpu& s) override {if(s.ticks>ticks)throw pce::Fault("the card is still repeating a refused CD command after 5 seconds");}
+    };
+    struct Case {std::uint16_t entry;std::uint8_t args[8],code;const char* why;};
+    for(const auto& c:{
+        // cd_read: 256 bytes to $2400 from sector 20 of an 8-sector disc.
+        Case{0xE009,{0x00,0x01,0x00,0x24,0,0,20,0},0x25,"cd_read did not return the drive's out-of-range error"},
+        // cd_play: from track 2 of a one-track disc (the leadout) to track 3.
+        Case{0xE012,{0x02,0,0,0x80,0x03,0,0,0x83},0x25,"cd_play did not return the drive's out-of-range error"}}) {
+        auto bus=machine();auto& b=*bus;auto services=all();
+        b.kind[0xFF]=pce::BankKind::io;b.enable_cd_transport();b.enable_adpcm();b.cd.audio_enabled=true;
+        b.cd.set_sector_provider(std::make_shared<AuthoredDisc>());
+        for(unsigned i=0;i<8;++i)(*b.bytes)[0x1F00F8+i]=c.args[i];
+        Limit limit;limit.ticks=5ULL*21477270;b.service_boundary=&limit;
+        const auto r=run(b,services,called(c.entry));b.service_boundary=nullptr;
+        require(r.exit.a==c.code && ram(b,0x227C)==c.code && b.cd.sense_errors==1 && b.cd.sense_commands==1,c.why);
+    }
+}
 // ad_read is resumable: a timer IRQ due inside it is taken at that card
 // instruction (the authored handler at $3000 acknowledges and RTIs), and the
 // routine continues where it stopped, ending with the same bytes as a run
@@ -966,7 +990,7 @@ void verifier_interval() {
 
 int main() {
     try {
-        display();getver();setvec();binbcd();mul8u();vdc_routines();bank0_routines();sprite_routines();screen_mode();palette_command();div16u();joysns();backup_ram();cd_adpcm_status();resumable_ad_read();suspension_survives_checkpoint();cd_read_sectors();cd_base_modes();vsync_and_vdc_handler();timer_handler();psg_dispatch();getfnt_rejects();card_data_only();unreplaced_coverage();boot_state_cycle();restore_keeps_services();refusals();verifier();verifier_interval();
+        display();getver();setvec();binbcd();mul8u();vdc_routines();bank0_routines();sprite_routines();screen_mode();palette_command();div16u();joysns();backup_ram();cd_adpcm_status();resumable_ad_read();suspension_survives_checkpoint();cd_read_sectors();cd_errors_reach_the_game();cd_base_modes();vsync_and_vdc_handler();timer_handler();psg_dispatch();getfnt_rejects();card_data_only();unreplaced_coverage();boot_state_cycle();restore_keeps_services();refusals();verifier();verifier_interval();
         std::cout<<"firmware service checks: "<<checks<<'\n';
         return 0;
     } catch(const std::exception& error) {
