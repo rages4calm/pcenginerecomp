@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <tuple>
 #include <utility>
 #include <cctype>
@@ -195,11 +196,30 @@ class CueProvider final:public SectorProvider {
     CdToc table;
     std::string digest;
 
-    void unchanged() const {
+    mutable std::chrono::steady_clock::time_point checked{};
+    mutable std::size_t next=0;
+    mutable bool refused=false;  // A component changed: every later call fails.
+
+    void unchanged(const Source& source) const {
+        if(!refused) {
+            refused=true;  // Stays set when the file is gone and resolved() throws.
+            refused=resolved(source.declared)!=source.path || !(stamp(source.path)==source.initial);
+        }
+        if(refused)
+            throw Fault("CUE component changed after identity verification");
+    }
+    // The sheet is checked on every call and the file being read around every
+    // read (frame()). The others take turns, one per 10 ms: with one file per
+    // track, opening all of them several times per sector took longer than the
+    // sector plays, so CD music slowed the whole game down. Once any check
+    // finds a changed file, every later call is refused too.
+    void unchanged(bool all=false) const {
         if(resolved(declared)!=path || !(stamp(path)==initial))throw Fault("CUE source changed after identity verification");
-        for(const auto& source:files)
-            if(resolved(source.declared)!=source.path || !(stamp(source.path)==source.initial))
-                throw Fault("CUE component changed after identity verification");
+        if(all) {for(const auto& source:files)unchanged(source);return;}
+        const auto now=std::chrono::steady_clock::now();
+        if(!refused && now-checked<std::chrono::milliseconds(10))return;
+        unchanged(files[next]);
+        next=(next+1)%files.size();checked=now;
     }
     void parse(const std::string& text) {
         int file=-1;
@@ -318,12 +338,14 @@ class CueProvider final:public SectorProvider {
     }
     void frame(const Track& track,unsigned lba,std::uint8_t* output,std::size_t size,unsigned offset=0) const {
         const auto& source=files[track.file];
+        unchanged(source);
         const auto number=lba>=track.start ? std::uint64_t(track.index1)+(lba-track.start):std::uint64_t(track.index1)-(track.start-lba);
         std::ifstream stream(source.path,std::ios::binary);
         if(!stream)throw Fault("Cannot open CUE component for read");
         stream.seekg(static_cast<std::streamoff>(source.data_offset+number*source.width+offset));
         stream.read(reinterpret_cast<char*>(output),static_cast<std::streamsize>(size));
         if(static_cast<std::size_t>(stream.gcount())!=size)throw Fault("Short CUE sector read");
+        unchanged(source);
     }
 public:
     explicit CueProvider(const std::string& image) {
@@ -340,11 +362,11 @@ public:
         if(static_cast<std::size_t>(stream.gcount())!=text.size())throw Fault("Short CUE text read");
         valid_utf8(text);
         if(text.starts_with("\xEF\xBB\xBF"))text.erase(0,3);
-        parse(text);unchanged();
+        parse(text);unchanged(true);
         std::string identity="PCE-CUE-1\ncue\t"+std::to_string(initial.size)+"\t"+detail::file_sha256(utf8_path(path))+"\n";
         for(const auto& source:files)
             identity+="file\t"+source.name+"\t"+std::to_string(source.initial.size)+"\t"+detail::file_sha256(utf8_path(source.path))+"\n";
-        unchanged();digest=detail::text_sha256(identity);table.image_sha256=digest;
+        unchanged(true);digest=detail::text_sha256(identity);table.image_sha256=digest;
     }
     const CdToc& toc() const override {return table;}
     ProgramTrackLookup program_track(std::uint32_t lba) const override {

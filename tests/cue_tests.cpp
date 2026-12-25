@@ -7,6 +7,7 @@
 #include <iterator>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -141,6 +142,15 @@ void expected() {
     auto changed=mixed();changed[16]^=1;files.write("mixed.bin",changed);
     // Force observable stamp movement even on coarse timestamp filesystems.
     fs::last_write_time(files.dir/"mixed.bin",fs::last_write_time(files.dir/"mixed.bin")+std::chrono::seconds(2));
+    // The changed file itself is refused at once; reads of the other files
+    // find it when its turn comes (one file per 10 ms), then stay refused.
+    refuses([&]{provider->read(0);});refuses([&]{provider->read_audio(3);});
+    bool found=false;
+    for(unsigned n=0;n<8 && !found;++n) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(11));
+        try {provider->read(15);}catch(const pce::Fault&) {found=true;}
+    }
+    require(found,"CUE provider never noticed a changed component that it was not reading");
     refuses([&]{provider->read(15);});refuses([&]{provider->read_audio(8);});refuses([&]{provider->audio_playable(8);});
     fatal([&]{provider->read(15);});fatal([&]{provider->read(17);});fatal([&]{provider->read_audio(8);});
     require(pce::image_sha256(image)!=toc.image_sha256,"CUE component mutation did not change complete-image identity");

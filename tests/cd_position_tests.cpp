@@ -1,5 +1,6 @@
 // Authored program/gap geometry and synthetic DD response tests. No retail data.
 #include "pce/sector.hpp"
+#include <thread>
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
@@ -121,6 +122,14 @@ void cues(Files& files) {
     }
     auto provider=pce::open_sector_provider((files.dir/"geometry0.cue").string());
     files.write("audio.bin",std::vector<std::uint8_t>(4*2352));
+    // A lookup reads no file, so it finds the change when that component's
+    // turn comes (one file per 10 ms), and every later lookup is refused.
+    bool found=false;
+    for(unsigned n=0;n<8 && !found;++n) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(11));
+        try {provider->program_track(4);}catch(const pce::Fault&) {found=true;}
+    }
+    require(found,"A changed CUE component was never refused");
     fault([&]{provider->program_track(4);});
 }
 void chd(Files& files,const char* decoder) {
