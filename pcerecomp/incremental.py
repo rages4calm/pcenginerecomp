@@ -149,7 +149,17 @@ def _config(checked, workspace, files):
         name = 'observation-history/history.json'
         config['module']['observation_history'] = dict(
             path=str(workspace/'module'/name), sha256=project.sha256(files[name]))
+    for key, name in _renderer(checked).items():
+        entry = config['port_renderer']
+        table, key = (entry, 'source') if key == 'port_renderer_source' else (entry['headers'], key.partition(':')[2])
+        table[key]['path'] = str(workspace/'port-renderer'/name)
     return config
+
+
+def _renderer(checked):
+    """Name a declared port renderer's closed sources relative to their directory."""
+    files = {key: path for key, path in checked['files'].items() if key.startswith('port_renderer_')}
+    return {key: path.relative_to(files['port_renderer_source'].parent).as_posix() for key, path in files.items()}
 
 
 def _fixed_config(config):
@@ -477,6 +487,8 @@ def rebuild(descriptor: Path, workspace: Path, *, create=False, desktop=False,
             allow_revision_override=False):
     workspace = _plain(workspace)
     candidate = project.verify(descriptor, allow_revision_override=allow_revision_override)
+    if 'title_adapter' in candidate['config']:
+        raise ValueError('Title adapters require the audited package-cache or recoverable build producer')
     files = _module(candidate)
     if (workspace == Path(workspace.anchor) or workspace.is_relative_to(candidate['tool_root'])
             and not workspace.is_relative_to(candidate['tool_root']/'.local')):
@@ -550,8 +562,15 @@ def rebuild(descriptor: Path, workspace: Path, *, create=False, desktop=False,
         # prepare needs the module root but not its contents on initial creation.
         if create:
             (workspace/'module').mkdir()
+        # The workspace owns the renderer sources like the module, so a candidate
+        # prepared in another directory still matches while their bytes do.
+        renderer = {key: workspace/'port-renderer'/name for key, name in _renderer(candidate).items()}
+        if create:
+            for key, path in renderer.items():
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(candidate['files'][key].read_bytes())
         prospective = dict(candidate, files=dict(candidate['files'],
-            module_source=workspace/'module/module.cpp'))
+            module_source=workspace/'module/module.cpp', **renderer))
         args = dict(generator='Ninja', desktop=options['desktop'],
                     cmake_args=options['cmake_args'], toolchain_root=options['toolchain_root'],
                     dependency_roots=options['dependency_roots'], build_dir=workspace/'output',

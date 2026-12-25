@@ -5,6 +5,7 @@ history interface, never creates fake observations or replaces earlier files.
 """
 from pathlib import Path
 import hashlib
+import os
 from . import prepare
 from .history import compose_history
 from .snapshots import SnapshotStore
@@ -23,6 +24,12 @@ def prepare_feedback(recipe,captures,output,*,history_version=2,capacity=1048576
     if any(output.is_relative_to(p) for p in protected):raise ValueError('Feedback cannot modify its original compiler-input namespace')
     for name,table in spec.items():
         if name not in ('module','sdk') and type(table) is dict and 'path' in table:table['path']=str((base/table['path']).resolve())
+    # The generated recipe lives in another directory: keep consumer C++ inputs
+    # pointing at the original files too.
+    located=lambda value:os.path.abspath(base/value) if type(value) is str else value
+    for table in (spec.get('port_renderer'),spec.get('title_adapter')):
+        for key in {'source','manifest','headers'}&set(table if type(table) is dict else ()):
+            table[key]=[located(item) for item in table[key]] if type(table[key]) is list else located(table[key])
     options=dict(history_version=history_version,capacity=capacity)
     if kind=='capture':options['baseline_inputs']=[module_path]
     elif kind=='profile':options['baseline_profile']=module_path

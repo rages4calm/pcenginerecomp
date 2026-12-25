@@ -78,6 +78,19 @@ class ManagedRebuildTests(unittest.TestCase):
         changed['runtime']['joypad'] = 6
         self.assertNotEqual(inc._fixed_config(config), inc._fixed_config(changed))
 
+    def test_generated_descriptor_uses_the_workspace_renderer_copy(self):
+        renderer = self.root/'renderer'; renderer.mkdir()
+        (renderer/'render.cpp').write_bytes(b'// authored\n'); (renderer/'view.hpp').write_bytes(b'#pragma once\n')
+        with self.descriptor.open('a', encoding='utf-8') as stream:
+            stream.write('\n[port_renderer]\nsource = { path = "renderer/render.cpp", sha256 = "%s" }\n'
+                         '[port_renderer.headers]\nh000 = { path = "renderer/view.hpp", sha256 = "%s" }\n'
+                         % (project.sha256(renderer/'render.cpp'), project.sha256(renderer/'view.hpp')))
+        checked = self.checked()
+        section = inc._config(checked, self.workspace, inc._module(checked))['port_renderer']
+        self.assertEqual(section['source']['path'], str(self.workspace/'port-renderer/render.cpp'))
+        self.assertEqual(section['headers']['h000']['path'], str(self.workspace/'port-renderer/view.hpp'))
+        self.assertEqual(checked['config']['port_renderer']['source']['path'], 'renderer/render.cpp')
+
     def test_valid_unicode_paths_roundtrip_without_surrogate_escapes(self):
         config = dict(schema=1, asset=dict(path='authored/🎮/disc.bin', sha256='a'*64))
         self.assertEqual(tomllib.loads(inc._toml(config)), config)

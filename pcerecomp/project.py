@@ -1980,7 +1980,7 @@ def _run(descriptor: Path, build_dir: Path, receipt_path: Path, *, allow_revisio
                           checkpoint_dir=checkpoint_dir, checkpoint_load=checkpoint_load, reference_enabled=reference_enabled,
                           disc_origin=disc_origin,
                    bus_trace=bus_trace, bus_trace_calls=bus_trace_calls, bus_trace_events=bus_trace_events)
-    command += _presentation_args(built, presentation)
+    command += _presentation_args(built, presentation, renderer=project['config'].get('port_renderer', False))
     if bram_session is not None:
         if save_identity(project, bram_contract) != bram_session.compatibility_sha256:
             raise ValueError("Consumer save binding changed before execution")

@@ -1,13 +1,17 @@
 """Consumer port-renderer sources in descriptors, builds, launches and preparation."""
 import hashlib
+import json
 from pathlib import Path
+import subprocess
 import tempfile
 import tomllib
 import unittest
 from unittest.mock import patch
 
 from pcerecomp import prepare, project
+from pcerecomp.feedback import prepare_feedback
 from tests import test_project
+from tests.test_capture import capture, observation
 
 SOURCE = b'#include "pce/desktop_view.hpp"\n#include "view.hpp"\nbool pce::render_desktop_frame(const DesktopFrameInput&,VideoFrame&){return false;}\n'
 HEADER = b'#pragma once\n'
@@ -66,6 +70,34 @@ class PortRendererTests(unittest.TestCase):
                                          (dict(desktop=True), dict(port_view='32:9'), True)):
             with self.subTest(options=options, renderer=renderer), self.assertRaises(ValueError):
                 project._presentation_args(built, options, renderer=renderer)
+
+    def test_run_passes_the_declared_renderer_to_the_presentation(self):
+        directory, binary = self.fixture.build_fixture()
+        receipt = json.loads((directory/'build-receipt.json').read_text(encoding='utf-8'))
+        (directory/'build-receipt.json').write_text(json.dumps(dict(receipt, desktop=True)), encoding='utf-8')
+        actual_run, seen = subprocess.run, []
+        def execute(command, **kwargs):
+            if command[0] != str(binary):return actual_run(command, **kwargs)
+            seen.append(command)
+            return subprocess.CompletedProcess(command, 0, json.dumps(dict(stop='step_limit', native_steps=7, interpreter_steps=0)))
+        with patch.object(project.subprocess, 'run', side_effect=execute):
+            project.run(self.descriptor, directory, self.root/'run.json', allow_revision_override=True,
+                        presentation=dict(port_view='16:9'))
+        self.assertEqual(seen[0][seen[0].index('--port-view') + 1], '16:9')
+
+    def test_feedback_keeps_recipe_relative_renderer_sources(self):
+        config = tomllib.loads(self.fixture.text)
+        recipe = dict(schema=1, format=prepare.FORMAT, name='renderer-port', sdk=dict(revision='0'*40, allow_revision_override=True),
+                      module=dict(kind='capture', path='first.json'), payload=dict(config['payload'], path='program.bin'),
+                      runtime=config['runtime'], limits=config['limits'],
+                      port_renderer=dict(source='renderer/render.cpp', headers=['renderer/view.hpp']))
+        for name, value in (('first', 0x42), ('second', 0x43)):
+            (self.root/(name + '.json')).write_text(json.dumps(capture([observation(0x4000, (0xA9, value))])), encoding='utf-8')
+        spec = self.root/'recipe.toml';spec.write_text(prepare._toml(recipe), encoding='utf-8')
+        with patch.object(prepare, 'TOOL_ROOT', self.fixture.tool):
+            prepare_feedback(spec, [self.root/'second.json'], self.root/'feedback')
+        checked = project.verify(self.root/'feedback/consumer/project.toml', allow_revision_override=True)
+        self.assertEqual(checked['files']['port_renderer_source'].read_bytes(), SOURCE)
 
     def test_preparation_copies_the_renderer_into_the_consumer(self):
         config = tomllib.loads(self.fixture.text)
