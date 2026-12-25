@@ -127,6 +127,18 @@ int main() {
             else require(pce::load_display_palette(path.string()).rgb[1535]==7,"display palette file not read");
         }
         std::filesystem::remove(path);
+        const auto unicode=std::filesystem::temp_directory_path()/u8"pce-display-pal\u00e9tte-\u65e5\u672c.pal";
+        {std::ofstream out(unicode,std::ios::binary);out<<std::string(1536,'\7');}
+        const auto name=unicode.u8string();
+        require(pce::load_display_palette(std::string(name.begin(),name.end())).rgb[0]==7,"non-ASCII display palette path not read");
+        std::filesystem::remove(unicode);
+    }
+    {   // A 4K drawable exceeds the readback bound; its screenshot is still saved.
+        pce::DesktopHost large({.hidden=true,.paced=false});large.resize_window(3840,2160);large.present({1,1,{1,2,3}});
+        const auto shot=std::filesystem::temp_directory_path()/"pce-display-4k-test.png";
+        std::filesystem::remove(shot);refuses([&]{(void)large.readback();});
+        large.save_screenshot(shot.string());
+        require(std::filesystem::file_size(shot)>0,"4K screenshot is empty");std::filesystem::remove(shot);
     }
     params.brightness=201;
     refuses([&]{pce::DesktopHost invalid({.shader_parameters=params});});

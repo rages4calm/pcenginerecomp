@@ -191,8 +191,9 @@ public:
     void skip_display_refresh();
     void reset_pacing(); // A debugger pause must not create wall-time catch-up.
     // Actual SDL render-target RGB, including the letterbox. Redraw/read occurs
-    // before present, as SDL requires. At most four million output pixels.
-    VideoFrame readback();
+    // before present, as SDL requires. At most four million output pixels;
+    // screenshots allow the display limit of 16 Mi, for 4K and ultrawide.
+    VideoFrame readback(unsigned max_pixels=4194304);
     void capture(const std::string& new_path);
     std::uint32_t window_id() const;
     const DesktopStats& stats() const;

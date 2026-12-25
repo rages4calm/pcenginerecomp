@@ -3,6 +3,7 @@
 #include "pce/video.hpp"
 #include <array>
 #include <cstdint>
+#include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <string>
@@ -23,7 +24,8 @@ struct DisplayPalette {
 };
 
 inline DisplayPalette load_display_palette(const std::string& path) {
-    std::ifstream file(path,std::ios::binary);
+    // UTF-8 like every other host path; a plain string is the ANSI code page on Windows.
+    std::ifstream file(std::filesystem::path(std::u8string(path.begin(),path.end())),std::ios::binary);
     if(!file)throw Fault("display palette file cannot be opened");
     std::vector<char> bytes;
     bytes.reserve(3073);
