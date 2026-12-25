@@ -238,6 +238,21 @@ unsigned test_hotkeys() {
         button(SDL_GAMEPAD_BUTTON_SOUTH,false);
         checks+=12;
     }
+    // In the menu a combination button navigates unless the modifier is held.
+    put(with("{\"gamepad\":{\"index\":0,\"modifier\":\"back\",\"menu\":\"start\",\"quick_save\":\"dpdown\"}}"));
+    {
+        pce::DesktopHost host({.hidden=true,.paced=false,.input_profile=profile.path.string()});
+        host.poll();window_event(host,SDL_EVENT_WINDOW_FOCUS_GAINED);host.poll();host.set_menu_mode(true);
+        const auto button=[&](SDL_GamepadButton which,bool down) {
+            require(SDL_SetJoystickVirtualButton(stick,which,down),"cannot set menu hotkey button");host.poll();
+        };
+        button(SDL_GAMEPAD_BUTTON_DPAD_DOWN,true);button(SDL_GAMEPAD_BUTTON_DPAD_DOWN,false);
+        require(host.take_menu_keys()==std::vector<pce::DesktopMenuKey>{pce::DesktopMenuKey::down},"a hotkey's d-pad button did not navigate the menu");
+        button(SDL_GAMEPAD_BUTTON_BACK,true);button(SDL_GAMEPAD_BUTTON_DPAD_DOWN,true);
+        require(host.take_menu_keys().empty() && !host.take_hotkeys().empty(),"a combination also navigated the menu");
+        button(SDL_GAMEPAD_BUTTON_DPAD_DOWN,false);button(SDL_GAMEPAD_BUTTON_BACK,false);
+        checks+=2;
+    }
     SDL_CloseJoystick(stick);require(SDL_DetachVirtualJoystick(id),"cannot remove hotkey controller");
     return checks;
 }

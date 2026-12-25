@@ -2192,13 +2192,22 @@ int main(int argc, char** argv) {
             std::filesystem::rename(fresh,target);
 #endif
         };
+        // Playing on matters more than remembering a choice: a settings file
+        // that cannot be written must not end the session and its saves.
+        const auto menu_save=[&] {
+            try{menu_persist();}
+            catch(const std::exception& error) {
+                std::cerr<<"PCE_MENU_SETTINGS_NOT_SAVED="<<error.what()<<'\n';
+                host.show_notice("SETTINGS NOT SAVED");
+            }
+        };
         const auto menu_close=[&] {
             menu.open=false;host.set_menu_mode(false);
             if(bus.vdc.video.sequence())publish_frame(false);  // The game's own image again.
         };
         const auto menu_apply=[&](const pce::DesktopMenuItem& item) {
             ++menu_changes;
-            if(item.next_launch) {menu_persist();return;}
+            if(item.next_launch) {menu_save();return;}
             if(item.id=="host.fullscreen")host.set_fullscreen(item.value!=0);
 #ifdef PCE_PORT_RENDERER
             else if(item.id=="host.port_view") {
@@ -2207,7 +2216,7 @@ int main(int argc, char** argv) {
                 ++presentation_epoch;
             } else port_settings.values[item.id]=item.value;
 #endif
-            menu_capture();menu_persist();
+            menu_capture();menu_save();
         };
         const auto menu_draw=[&] {
             const auto now=std::chrono::steady_clock::now();
@@ -2242,6 +2251,8 @@ int main(int argc, char** argv) {
         const auto menu_toggle=[&] {
             if(menu.items.empty())throw pce::Fault("the in-game menu requires a menu hotkey in the input profile");
             if(menu.open){menu_close();return;}
+            // F11 may have changed fullscreen since the menu was last open.
+            for(auto& item:menu.items)if(item.id=="host.fullscreen")item.value=host.display_settings().fullscreen ? 1:0;
             menu_capture();menu.show();host.set_menu_mode(true);++menu_opens;
             menu_drawn={};menu_draw();
         };

@@ -707,8 +707,8 @@ bool DesktopHost::poll() {
                     if(event.type!=SDL_EVENT_GAMEPAD_BUTTON_DOWN || !p.focused)continue;
                     p.note_pad(p.gamepads[slot]);
                     // The menu combination itself is a hotkey (handled by the combo poll).
-                    if(static_cast<int>(slot)==p.hotkey_slot && (static_cast<int>(event.gbutton.button)==p.input.hotkeys.modifier ||
-                       (event.gbutton.button<p.input.hotkeys.gamepad.size() && p.input.hotkeys.gamepad[event.gbutton.button]!=DesktopHotkey::none)))continue;
+                    // Without the modifier its buttons navigate like any other.
+                    if(event.gbutton.button<SDL_GAMEPAD_BUTTON_COUNT && p.withheld_at_press(slot,event.gbutton.button))continue;
                     switch(event.gbutton.button) {
                     case SDL_GAMEPAD_BUTTON_DPAD_UP:p.menu_keys.push_back(DesktopMenuKey::up);break;
                     case SDL_GAMEPAD_BUTTON_DPAD_DOWN:p.menu_keys.push_back(DesktopMenuKey::down);break;
